@@ -25,6 +25,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.res.painterResource
+import com.jisuanyusuiji.toolbox.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,7 +104,7 @@ fun LotteryTool() {
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🏮", fontSize = 70.sp)
+                        Image(painterResource(R.drawable.art_lottery), "签筒", Modifier.size(126.dp))
                         Text(
                             "共 ${allLots.size} 条 · 64 卦 × 6 爻",
                             style = MaterialTheme.typography.bodyMedium,

@@ -27,6 +27,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.jisuanyusuiji.toolbox.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,8 +76,8 @@ fun SlotMachineTool() {
     var status by remember { mutableStateOf("点击“开始转动”，直到三个图案完全相同才会停止") }
 
     fun weightedPick(): SlotSymbol {
-        val total = symbols.sumOf { it.weight }.coerceAtLeast(1)
-        var r = Random.nextInt(total)
+        val total = symbols.sumOf { it.weight.toLong() }.coerceAtLeast(1)
+        var r = Random.nextLong(total)
         for (s in symbols) {
             r -= s.weight
             if (r < 0) return s
@@ -140,16 +143,26 @@ fun SlotMachineTool() {
                             Modifier
                                 .size(86.dp)
                                 .background(
-                                    Color((symbol?.color ?: 0xFF9E9E9E).toInt()),
+                                    Color((symbol?.color ?: 0xFF9E9E9E).toInt()).copy(alpha = .32f),
                                     RoundedCornerShape(14.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
+                            val art = when (symbol?.text) {
+                                "🍒" -> R.drawable.art_cherry
+                                "7️⃣" -> R.drawable.art_seven
+                                "⭐" -> R.drawable.art_star
+                                "🔔" -> R.drawable.art_bell
+                                "🍋" -> R.drawable.art_lemon
+                                "💎" -> R.drawable.art_gem
+                                else -> null
+                            }
+                            if (art != null) Image(painterResource(art), symbol?.text, Modifier.size(58.dp))
+                            else Text(
                                 symbol?.text ?: "?",
                                 fontSize = 40.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -193,7 +206,7 @@ fun SlotMachineTool() {
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(s.text, fontSize = 22.sp, modifier = Modifier.width(46.dp))
                     Text("权重 ${s.weight}", modifier = Modifier.weight(1f))
-                    Text("占比 ${"%.1f".format(s.weight * 100f / symbols.sumOf { it.weight }.coerceAtLeast(1))}%")
+                    Text("占比 ${"%.1f".format(s.weight * 100f / symbols.sumOf { it.weight.toLong() }.coerceAtLeast(1))}%")
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -220,7 +233,7 @@ private fun SlotEditorDialog(
     onChange: (List<SlotSymbol>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val totalWeight = symbols.sumOf { it.weight }.coerceAtLeast(1)
+    val totalWeight = symbols.sumOf { it.weight.toLong() }.coerceAtLeast(1)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("编辑老虎机符号（点击色块换色）") },

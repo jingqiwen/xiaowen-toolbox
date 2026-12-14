@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -540,6 +541,13 @@ fun VocabTool() {
                 onToggleShuffle = { shuffle = !shuffle; reshuffle++ },
                 onReshuffle = { reshuffle++ },
                 onZone = { word, zone -> markZone(word, zone) },
+                onUndo = { word, zone, state ->
+                    zones = zones.toMutableMap().apply { if (zone == null) remove(word) else put(word, zone) }
+                    schedule = schedule.toMutableMap().apply { if (state == null) remove(word) else put(word, state) }
+                    saveZoneMap(store, zones)
+                    saveSchedule(store, schedule)
+                    scheduleTick++
+                },
                 onClearZone = { clearZone(it) }
             )
         }
@@ -921,6 +929,7 @@ private fun StudyMode(
     onToggleShuffle: () -> Unit,
     onReshuffle: () -> Unit,
     onZone: (String, String?) -> Unit,
+    onUndo: (String, String?, ReviewState?) -> Unit,
     onClearZone: (String) -> Unit
 ) {
     var index by remember { mutableStateOf(0) }
@@ -933,6 +942,11 @@ private fun StudyMode(
     LaunchedEffect(words) { index = 0; revealed = false }
     val safeIndex = ((index % words.size) + words.size) % words.size
     val word = words[safeIndex]
+    var previous by remember(words) { mutableStateOf<Triple<Int, String?, ReviewState?>?>(null) }
+    fun grade(zone: String?) {
+        previous = Triple(safeIndex, zones[word.word], schedule[word.word])
+        onZone(word.word, zone)
+    }
 
     // 换词或换词库后回到顶部：刚标记完就能看到下一张单词卡
     LaunchedEffect(safeIndex, words) {
@@ -972,19 +986,36 @@ private fun StudyMode(
                 ) { Text("跳过 ›", maxLines = 1) }
             }
         }
+        previous?.let { saved ->
+            item {
+                TextButton(onClick = {
+                    onUndo(words[saved.first].word, saved.second, saved.third)
+                    index = saved.first
+                    revealed = true
+                    previous = null
+                }) { Text("撤销上次标记 · ${words[saved.first].word}") }
+            }
+        }
         // 主单词卡：固定占屏幕大半高度，内容太长时在卡片内部滚动
         item {
             Card(
                 modifier = Modifier
                     .fillParentMaxWidth()
-                    .fillParentMaxHeight(0.60f)
+                    .fillParentMaxHeight(0.60f),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
             ) {
                 if (!revealed) {
                     Column(
-                        Modifier.fillMaxSize().padding(20.dp),
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
+                        androidx.compose.foundation.Image(
+                            androidx.compose.ui.res.painterResource(com.jisuanyusuiji.toolbox.R.drawable.art_flashcards),
+                            null, Modifier.size(64.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
                         Text(word.word, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                         Text(word.phonetic, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         zones[word.word]?.let {
@@ -1010,6 +1041,11 @@ private fun StudyMode(
                             .padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        androidx.compose.foundation.Image(
+                            androidx.compose.ui.res.painterResource(com.jisuanyusuiji.toolbox.R.drawable.art_flashcards),
+                            null, Modifier.size(64.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
                         Text(word.word, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                         Text(word.phonetic, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         zones[word.word]?.let {
@@ -1043,22 +1079,22 @@ private fun StudyMode(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
-                        onZone(word.word, ZONE_UNKNOWN)
+                        grade(ZONE_UNKNOWN)
                         index = (safeIndex + 1) % words.size
                         revealed = false
                     }, modifier = Modifier.fillMaxWidth()) { Text("😵 完全不认识") }
                     OutlinedButton(onClick = {
-                        onZone(word.word, ZONE_FUZZY)
+                        grade(ZONE_FUZZY)
                         index = (safeIndex + 1) % words.size
                         revealed = false
                     }, modifier = Modifier.fillMaxWidth()) { Text("🤔 不熟悉（模糊）") }
                     Button(onClick = {
-                        onZone(word.word, ZONE_KNOWN)
+                        grade(ZONE_KNOWN)
                         index = (safeIndex + 1) % words.size
                         revealed = false
                     }, modifier = Modifier.fillMaxWidth()) { Text("✅ 掌握") }
                     if (zones.containsKey(word.word)) {
-                        TextButton(onClick = { onZone(word.word, null) }, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = { grade(null) }, modifier = Modifier.fillMaxWidth()) {
                             Text("清除该词的标记")
                         }
                     }
@@ -1080,7 +1116,7 @@ private fun StudyMode(
                     val i = words.indexOf(w)
                     if (i >= 0) { index = i; revealed = false }
                 },
-                onClear = { onClearZone(ZONE_UNKNOWN) }
+                onClear = { run { previous = null }; onClearZone(ZONE_UNKNOWN) }
             )
         }
         item {
@@ -1091,7 +1127,7 @@ private fun StudyMode(
                     val i = words.indexOf(w)
                     if (i >= 0) { index = i; revealed = false }
                 },
-                onClear = { onClearZone(ZONE_FUZZY) }
+                onClear = { run { previous = null }; onClearZone(ZONE_FUZZY) }
             )
         }
         item {
@@ -1102,7 +1138,7 @@ private fun StudyMode(
                     val i = words.indexOf(w)
                     if (i >= 0) { index = i; revealed = false }
                 },
-                onClear = { onClearZone(ZONE_KNOWN) }
+                onClear = { run { previous = null }; onClearZone(ZONE_KNOWN) }
             )
         }
         item { Spacer(Modifier.height(24.dp)) }

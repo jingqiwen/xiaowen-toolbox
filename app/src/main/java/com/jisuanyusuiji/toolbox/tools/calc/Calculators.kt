@@ -45,14 +45,7 @@ import org.json.JSONArray
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-private fun formatNumber(v: Double): String {
-    if (v.isNaN() || v.isInfinite()) return "错误"
-    return try {
-        BigDecimal(v).setScale(10, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-    } catch (_: Exception) {
-        v.toString()
-    }
-}
+private fun formatNumber(v: Double): String = if (v.isFinite()) prettyNumber(v) else "无定义"
 
 // ============================================================
 // 10. 基础计算器
@@ -321,35 +314,56 @@ fun ScientificCalculatorTool() {
 fun CasioCalculatorTool() {
     var expression by remember { mutableStateOf("") }
     var resultText by remember { mutableStateOf("") }
-    var degrees by remember { mutableStateOf(true) }
+    var angle by remember { mutableStateOf("DEG") }
+    var mode by remember { mutableStateOf("科学键盘") }
+    var menu by remember { mutableStateOf(false) }
+    var alpha by remember { mutableStateOf(false) }
+    var display by remember { mutableStateOf("Norm") }
+    var digits by remember { mutableStateOf(5) }
+    var valid by remember { mutableStateOf(false) }
+    val variables = remember { androidx.compose.runtime.mutableStateMapOf<String, Double>() }
     var shift by remember { mutableStateOf(false) }
     var memory by remember { mutableStateOf(0.0) }
     var ans by remember { mutableStateOf(0.0) }
     var error by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(false) }
 
+    if (menu) ModeMenu({ mode = it; menu = false }, { menu = false })
+    if (mode != "科学键盘") {
+        ModeContent(mode, { menu = true }, { mode = "科学键盘" })
+        return
+    }
+    fun evaluate() {
+        if (expression.isBlank()) return
+        val r = CalcExpr.evaluate(expression, degrees = angle == "DEG", grads = angle == "GRA")
+        valid = r.value != null
+        if (r.value != null) {
+            ans = r.value
+            resultText = displayNumber(ans, display, digits)
+        } else {
+            error = r.error ?: "请检查算式"
+            resultText = ""
+        }
+    }
     fun press(key: String) {
         error = ""
         when (key) {
-            "AC" -> { expression = ""; resultText = "" }
+            "AC" -> { expression = ""; resultText = ""; valid = false }
             "DEL", "⌫" -> expression = expression.dropLast(1)
-            "=" -> {
-                if (expression.isBlank()) return
-                val r = CalcExpr.evaluate(expression, degrees)
-                if (r.ok && r.value != null) {
-                    ans = r.value
-                    resultText = formatNumber(r.value)
-                } else {
-                    resultText = r.error ?: "Error"
-                }
-            }
+            "=" -> evaluate()
             "SHIFT" -> shift = !shift
-            "DEG/RAD" -> degrees = !degrees
-            "M+" -> memory += resultText.toDoubleOrNull() ?: ans
-            "M-" -> memory -= resultText.toDoubleOrNull() ?: ans
-            "MR" -> expression += formatNumber(memory)
+            "MODE" -> menu = true
+            "ALPHA" -> alpha = true
+            "DEG/RAD" -> {
+                angle = when (angle) { "DEG" -> "RAD"; "RAD" -> "GRA"; else -> "DEG" }
+                valid = false
+                resultText = ""
+            }
+            "M+" -> memory += ans
+            "M-" -> memory -= ans
+            "MR" -> expression += "($memory)"
             "MC" -> memory = 0.0
-            "Ans" -> expression += formatNumber(ans)
+            "Ans" -> expression += "($ans)"
             "nCr" -> expression += "ncr("
             "nPr" -> expression += "npr("
             "10^" -> expression += "10^("
@@ -359,10 +373,10 @@ fun CasioCalculatorTool() {
     }
 
     val keyRows = listOf(
-        listOf("SHIFT", "ALPHA", "MODE", if (degrees) "DEG" else "RAD", "DEL", "AC"),
+        listOf("SHIFT", "ALPHA", "MODE", angle, "DEL", "AC"),
         listOf(if (shift) "sin⁻¹" else "sin", if (shift) "cos⁻¹" else "cos", if (shift) "tan⁻¹" else "tan", if (shift) "10^" else "log", if (shift) "e^" else "ln"),
         listOf("x²", "x³", "xⁿ", "√", "∛"),
-        listOf("nCr", "nPr", "π", "e", "!"),
+        listOf("nCr", "nPr", "π", "e", "!", ","),
         listOf("7", "8", "9", "(", ")"),
         listOf("4", "5", "6", "×", "÷"),
         listOf("1", "2", "3", "+", "-"),
@@ -371,9 +385,15 @@ fun CasioCalculatorTool() {
     )
 
     fun keyAction(key: String) {
+        if (key !in setOf("MODE", "ALPHA", "SHIFT", "M+", "M-", "MC", "=", "DEG", "RAD", "GRA")) {
+            if (valid && key != "DEL") expression = if (key in listOf("+", "-", "×", "÷", "!", "%", "x²", "x³", "xⁿ", "1/x")) "($ans)" else ""
+            valid = false
+            error = ""
+            resultText = ""
+        }
         when (key) {
             "SHIFT" -> press("SHIFT")
-            "DEG", "RAD" -> press("DEG/RAD")
+            "DEG", "RAD", "GRA" -> press("DEG/RAD")
             "sin", "cos", "tan" -> expression += "$key("
             "sin⁻¹" -> expression += "asin("
             "cos⁻¹" -> expression += "acos("
@@ -387,7 +407,7 @@ fun CasioCalculatorTool() {
             "x²" -> expression += "^2"
             "x³" -> expression += "^3"
             "xⁿ" -> expression += "^"
-            "1/x" -> expression += "1/("
+            "1/x" -> expression = if (expression.isBlank()) "1/(" else "1/($expression)"
             "!" -> expression += "!"
             "π" -> expression += "pi"
             else -> press(key)
@@ -401,46 +421,16 @@ fun CasioCalculatorTool() {
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 显示屏
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .background(Color(0xFFC8D6C0), RoundedCornerShape(12.dp))
-                .padding(12.dp)
-        ) {
-            Column(
-                Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
+        Surface(shape = RoundedCornerShape(22.dp), color = Color(0xFF122C53), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.End) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        "fx-991 STYLE" + if (shift) "  ·  SHIFT" else "",
-                        fontSize = 11.sp,
-                        color = Color(0xFF33523A)
-                    )
-                    Text(
-                        (if (degrees) "DEG" else "RAD") + if (memory != 0.0) "  M" else "",
-                        fontSize = 11.sp,
-                        color = Color(0xFF33523A)
-                    )
+                    Text("小温   /   SCIENTIFIC", fontSize = 12.sp, color = Color(0xFFB8DCF9))
+                    Text(listOfNotNull(if (shift) "SHIFT" else null, if (memory != 0.0) "M" else null, angle, display).joinToString("   "),
+                        fontSize = 12.sp, color = Color(0xFF78F5DB))
                 }
-                Text(
-                    expression.ifBlank { "0" },
-                    fontSize = 21.sp,
-                    color = Color(0xFF1B2B1D),
-                    textAlign = TextAlign.End,
-                    maxLines = 3
-                )
-                Text(
-                    resultText.ifBlank { "" },
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0E1A10),
-                    textAlign = TextAlign.End,
-                    maxLines = 2
-                )
+                Spacer(Modifier.height(12.dp))
+                Text(expression.ifBlank { "0" }.takeLast(100), fontSize = 20.sp, color = Color(0xFFD7E6FF), textAlign = TextAlign.End)
+                Text(resultText.ifBlank { " " }, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.End)
             }
         }
         if (error.isNotBlank()) {
@@ -453,23 +443,32 @@ fun CasioCalculatorTool() {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 row.forEach { key ->
-                    val decoration = key in setOf("SHIFT", "ALPHA", "MODE")
+                    val colors = MaterialTheme.colorScheme
                     val container = when {
-                        key == "SHIFT" && shift -> Color(0xFFEF6C00)
-                        key == "AC" || key == "=" -> Color(0xFF2E7D32)
-                        decoration -> Color(0xFF5D4037)
-                        key in setOf("DEL", "⌫", "√", "∛", "x²", "x³", "xⁿ", "log", "ln", "10^", "e^", "sin", "cos", "tan", "sin⁻¹", "cos⁻¹", "tan⁻¹") -> Color(0xFF546E7A)
-                        else -> Color(0xFF37474F)
+                        key == "SHIFT" && shift -> Color(0xFFFFC162)
+                        key == "AC" || key == "DEL" -> colors.errorContainer
+                        key == "=" || key == "MODE" -> colors.primary
+                        key in listOf("×", "÷", "+", "-", "SHIFT", "ALPHA", angle) -> colors.primaryContainer
+                        key.length == 1 && key.first() in "0123456789." -> colors.surfaceContainerHighest
+                        else -> colors.secondaryContainer
                     }
                     Button(
-                        onClick = { if (!decoration || key == "SHIFT") keyAction(key) },
+                        onClick = { keyAction(key) },
                         modifier = Modifier.weight(1f).height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = container,
+                            contentColor = when (container) {
+                                colors.primary -> colors.onPrimary
+                                colors.errorContainer -> colors.onErrorContainer
+                                colors.primaryContainer -> colors.onPrimaryContainer
+                                Color(0xFFFFC162) -> Color(0xFF132F53)
+                                else -> colors.onSurface
+                            }),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
                     ) {
                         Text(
                             key,
-                            fontSize = if (key.length > 3) 9.sp else if (key.length > 2) 11.sp else 15.sp,
+                            fontSize = if (key.length > 3) 11.sp else if (key.length > 2) 13.sp else 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -477,17 +476,66 @@ fun CasioCalculatorTool() {
             }
         }
 
-        Text(
-            "功能：四则运算、括号、幂、阶乘、百分号、平方/立方、开平方/开立方、sin/cos/tan 与反三角、log/ln、10^x/e^x、排列组合 nCr/nPr、π/e、Ans、记忆 M+/M-/MR/MC、DEG/RAD 切换。\n" +
-                "仅外观风格参考 CASIO，与 CASIO 公司无关。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.outline
-        )
-        OutlinedButton(
-            onClick = { showAdvanced = true },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("🧠 高级运算：微分 / 定积分 / 求和 / GCD / 质因数 / 极坐标") }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(onClick = { menu = true }, Modifier.weight(1f)) { Text("模式目录") }
+            OutlinedButton(onClick = { showAdvanced = true }, Modifier.weight(1f)) { Text("高级运算") }
+        }
+        SectionCard("表达式与显示") {
+            LabeledField(expression, { expression = it.take(512); valid = false; resultText = ""; error = "" }, "可编辑或粘贴算式")
+            ChoiceChips(listOf("Norm", "Fix", "Sci", "Eng", "分数", "度分秒"), display, {
+                display = it
+                if (valid) resultText = displayNumber(ans, display, digits)
+            }, { it })
+            if (display == "Fix" || display == "Sci") {
+                com.jisuanyusuiji.toolbox.ui.components.Stepper("小数位", digits, {
+                    digits = it
+                    if (valid) resultText = displayNumber(ans, display, digits)
+                }, 0..12)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { error = ""; evaluate() }) { Text("计算") }
+                com.jisuanyusuiji.toolbox.ui.components.CopyButton(resultText)
+            }
+        }
+        SectionCard("常用函数") {
+            listOf(
+                listOf("sinh","cosh","tanh","asinh","acosh","atanh"),
+                listOf("abs","int","floor","ceil","round","sgn"),
+                listOf("mod","root","min","max","randint")
+            ).forEach { row ->
+                ChoiceChips(row, "", { key ->
+                    if (valid) expression = ""
+                    expression += "$key("
+                    valid = false
+                    error = ""
+                    resultText = ""
+                }, { it })
+            }
+            Text("MODE 切换计算模式，ALPHA 存取变量。按角度键切换度、弧度和百分度。双参数示例可输入 ncr(5,2)、root(8,3)、randint(1,6)。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
+    if (alpha) AlertDialog(
+        onDismissRequest = { alpha = false }, title = { Text("变量 · 本次使用") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("按等号后可将结果存入变量。读取时会把数值插入算式。")
+                for (slot in listOf("A","B","C","D","E","F","x","y","z")) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("$slot  " + (variables[slot]?.let(::prettyNumber) ?: "—"), Modifier.weight(1f))
+                        TextButton(enabled = valid, onClick = { variables[slot] = ans }) { Text("存入") }
+                        TextButton(enabled = slot in variables, onClick = {
+                            expression = (if (valid) "" else expression) + "(${variables[slot]})"
+                            valid = false
+                            error = ""
+                            resultText = ""
+                            alpha = false
+                        }) { Text("读取") }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { alpha = false }) { Text("完成") } }
+    )
 
     if (showAdvanced) {
         AdvancedCalcDialog(onDismiss = { showAdvanced = false })
@@ -504,7 +552,7 @@ private fun AdvancedCalcDialog(onDismiss: () -> Unit) {
     var error by remember { mutableStateOf("") }
 
     fun evalF(expr: String, varName: String, value: Double): Double? = try {
-        GraphParser(expr) { name -> if (name == varName) value else null }.parse()
+        GraphParser(expr) { name -> if (name == varName) value else null }.parse().takeIf { it.isFinite() }
     } catch (_: Exception) { null }
 
     fun calc() {
@@ -531,25 +579,29 @@ private fun AdvancedCalcDialog(onDismiss: () -> Unit) {
                     }
                     result = listOf("∫[$a,$b] f(x)dx ≈ ${"%.8f".format(sum * h / 3)}")
                 }
-                "求和 Σ" -> {
+                "求和 Σ", "求积 Π" -> {
                     val from = f2.toIntOrNull() ?: throw IllegalArgumentException("起始 k 无效")
                     val to = f3.toIntOrNull() ?: throw IllegalArgumentException("结束 k 无效")
-                    if (to - from > 1000000) throw IllegalArgumentException("求和范围过大")
-                    var sum = 0.0
-                    for (k in from..to) sum += evalF(f1, "k", k.toDouble()) ?: throw IllegalArgumentException("表达式在 k=$k 处无定义")
-                    result = listOf("Σ(k=$from..$to) ≈ ${"%.8f".format(sum)}")
+                    require(to >= from && to.toLong() - from <= 10000) { "范围需递增且不超过 10001 项" }
+                    val product = mode == "求积 Π"
+                    var total = if (product) 1.0 else 0.0
+                    for (k in from..to) {
+                        val v = evalF(f1, "k", k.toDouble()) ?: error("表达式在 k=$k 处无定义")
+                        total = if (product) total * v else total + v
+                        require(total.isFinite()) { "结果溢出或函数无定义" }
+                    }
+                    result = listOf("$mode (k=$from..$to) ≈ ${prettyNumber(total)}")
                 }
                 "GCD / LCM" -> {
                     val a = f1.toLongOrNull() ?: throw IllegalArgumentException("a 无效")
                     val b = f2.toLongOrNull() ?: throw IllegalArgumentException("b 无效")
-                    fun gcd(x: Long, y: Long): Long = if (y == 0L) x else gcd(y, x % y)
-                    val g = gcd(kotlin.math.abs(a), kotlin.math.abs(b))
-                    val l = if (g == 0L) 0L else kotlin.math.abs(a / g * b)
+                    val g = a.toBigInteger().gcd(b.toBigInteger())
+                    val l = if (g.signum() == 0) g else (a.toBigInteger() / g * b.toBigInteger()).abs()
                     result = listOf("gcd($a, $b) = $g", "lcm($a, $b) = $l")
                 }
                 "质因数分解" -> {
                     var n = f1.toLongOrNull() ?: throw IllegalArgumentException("整数 n 无效")
-                    if (n < 2) throw IllegalArgumentException("n 需 ≥ 2")
+                    require(n in 2..1_000_000_000_000L) { "请输入 2 至 10¹² 的整数" }
                     val factors = mutableListOf<Long>()
                     var divisor = 2L
                     while (divisor * divisor <= n) {
@@ -593,7 +645,7 @@ private fun AdvancedCalcDialog(onDismiss: () -> Unit) {
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                 ChoiceChips(
-                    listOf("数值微分", "定积分", "求和 Σ", "GCD / LCM", "质因数分解", "取整 / 绝对值", "直角→极坐标", "极坐标→直角"),
+                    listOf("数值微分", "定积分", "求和 Σ", "求积 Π", "GCD / LCM", "质因数分解", "取整 / 绝对值", "直角→极坐标", "极坐标→直角"),
                     mode,
                     { mode = it; result = emptyList(); error = "" },
                     { it }
@@ -622,7 +674,7 @@ private fun AdvancedCalcDialog(onDismiss: () -> Unit) {
                         LabeledField(f2, { f2 = it }, "下限 a", keyboardType = KeyboardType.Decimal)
                         LabeledField(f3, { f3 = it }, "上限 b", keyboardType = KeyboardType.Decimal)
                     }
-                    "求和 Σ" -> {
+                    "求和 Σ", "求积 Π" -> {
                         LabeledField(f1, { f1 = it }, "含 k 的表达式，如 k^2")
                         LabeledField(f2, { f2 = it }, "起始 k", keyboardType = KeyboardType.Number)
                         LabeledField(f3, { f3 = it }, "结束 k", keyboardType = KeyboardType.Number)

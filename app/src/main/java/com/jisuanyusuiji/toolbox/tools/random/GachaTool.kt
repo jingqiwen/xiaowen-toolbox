@@ -21,6 +21,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.jisuanyusuiji.toolbox.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,9 +129,9 @@ fun GachaTool() {
 
     fun weightedPick(): GachaCard? {
         if (pool.isEmpty()) return null
-        val total = pool.sumOf { it.weight }
-        val r = Random.nextInt(total)
-        var acc = 0
+        val total = pool.sumOf { it.weight.toLong() }
+        val r = Random.nextLong(total)
+        var acc = 0L
         for (card in pool) {
             acc += card.weight
             if (r < acc) return card
@@ -202,6 +205,20 @@ fun GachaTool() {
 
         if (results.isNotEmpty()) {
             SectionCard(title = "本次结果") {
+                results.chunked(5).forEach { line ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        line.forEach { card ->
+                            val art = when (card.rarity) {
+                                "SSR" -> R.drawable.art_ssr
+                                "SR" -> R.drawable.art_sr
+                                "R" -> R.drawable.art_rare
+                                else -> R.drawable.art_normal
+                            }
+                            Image(painterResource(art), card.name, Modifier.size(if (results.size == 1) 120.dp else 48.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 val grouped = results.groupingBy { it.name }.eachCount()
                 ResultText(
                     grouped.entries.joinToString("\n") { (name, count) ->

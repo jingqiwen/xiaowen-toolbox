@@ -40,12 +40,14 @@ fun TextCountTool() {
         val text = input
         val lines = text.lines()
         result = listOf(
-            "总字符数（含空格换行）" to text.length.toString(),
-            "不含空白字符" to text.count { !it.isWhitespace() }.toString(),
-            "中文字符数" to text.count { it in '\u4e00'..'\u9fff' }.toString(),
+            "可见字符组（含空白）" to visibleCount(text).toString(),
+            "Unicode 码点" to text.codePointCount(0, text.length).toString(),
+            "UTF-16 代码单元" to text.length.toString(),
+            "不含空白字符" to text.codePoints().filter { !Character.isWhitespace(it) }.count().toString(),
+            "中文字符数" to text.codePoints().filter { Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN }.count().toString(),
             "英文字母数" to text.count { it.isLetter() && it.code < 128 }.toString(),
             "数字个数" to text.count { it.isDigit() }.toString(),
-            "行数" to lines.size.toString(),
+            "行数" to (if (text.isEmpty()) 0 else lines.size).toString(),
             "单词数（按空白切分）" to text.split(Regex("\\s+")).count { it.isNotEmpty() }.toString(),
             "UTF-8 字节数" to text.toByteArray(Charsets.UTF_8).size.toString()
         )
@@ -86,15 +88,14 @@ fun CaseConvertTool() {
         output = when (mode) {
             "全部大写" -> input.uppercase()
             "全部小写" -> input.lowercase()
-            "单词首字母大写" -> input.split(Regex("\\s+")).joinToString(" ") { w ->
-                w.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-            }
+            "单词首字母大写" -> Regex("""(?<!\S)\p{L}""").replace(input) { it.value.uppercase() }
             else -> { // 句子首字母大写（按句号、问号、感叹号分段简化处理）
                 val sb = StringBuilder()
                 var start = true
                 for (c in input) {
                     sb.append(if (start && c.isLetter()) c.uppercaseChar() else c)
-                    start = c in ".!?。！？\n"
+                    if (c.isLetter()) start = false
+                    if (c in ".!?。！？\n") start = true
                 }
                 sb.toString()
             }
@@ -375,4 +376,12 @@ fun SplitMergeTool() {
             }
         }
     }
+}
+
+private fun visibleCount(text: String): Int {
+    val iterator = android.icu.text.BreakIterator.getCharacterInstance()
+    iterator.setText(text)
+    var count = 0
+    while (iterator.next() != android.icu.text.BreakIterator.DONE) count++
+    return count
 }

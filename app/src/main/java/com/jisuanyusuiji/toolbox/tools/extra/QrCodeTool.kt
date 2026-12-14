@@ -42,12 +42,13 @@ import com.jisuanyusuiji.toolbox.ui.components.ErrorText
 import com.jisuanyusuiji.toolbox.ui.components.LabeledField
 import com.jisuanyusuiji.toolbox.ui.components.SectionCard
 import java.io.File
+import kotlinx.coroutines.launch
 
 private fun generateQrBitmap(text: String, size: Int): Bitmap? {
     if (text.isBlank()) return null
     return try {
         val hints = mapOf(
-            EncodeHintType.MARGIN to 1,
+            EncodeHintType.MARGIN to 4,
             EncodeHintType.CHARACTER_SET to "UTF-8"
         )
         val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, hints)
@@ -63,26 +64,9 @@ private fun generateQrBitmap(text: String, size: Int): Bitmap? {
     }
 }
 
-private fun saveToGallery(context: Context, bitmap: Bitmap): String {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "QR_${System.currentTimeMillis()}.png")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Toolbox")
-        }
-        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return "保存失败：无法创建媒体文件"
-        context.contentResolver.openOutputStream(uri)?.use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        } ?: return "保存失败：无法写入"
-        "已保存到相册 Pictures/Toolbox"
-    } else {
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: return "保存失败"
-        val file = File(dir, "QR_${System.currentTimeMillis()}.png")
-        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        "已保存：${file.absolutePath}"
-    }
-}
+private fun saveToGallery(context: Context, bitmap: Bitmap): String = runCatching {
+    saveBitmapToGallery(context, bitmap, "image/png", Bitmap.CompressFormat.PNG, 100, "QR_${System.currentTimeMillis()}.png")
+}.getOrElse { "保存失败，请检查剩余空间" }
 
 private fun shareQr(context: Context, bitmap: Bitmap) {
     try {
@@ -109,8 +93,27 @@ fun QrCodeTool() {
     var batchMode by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    val bitmap = remember(text, size) { generateQrBitmap(text, size) }
-    val batchItems = remember(text, size) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var decoded by remember { mutableStateOf("") }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            decoded = "正在识别…"
+            decoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val img = requireNotNull(decodeImage(context, uri, 2048))
+                    val data = IntArray(img.width * img.height)
+                    img.getPixels(data, 0, img.width, 0, 0, img.width, img.height)
+                    val source = com.google.zxing.RGBLuminanceSource(img.width, img.height, data)
+                    val binary = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source))
+                    com.google.zxing.qrcode.QRCodeReader().decode(binary, mapOf(com.google.zxing.DecodeHintType.TRY_HARDER to true)).text
+                }.getOrElse { "未识别到二维码，请选择清晰的图片" }
+            }
+        }
+    }
+    val bitmap = remember(text, size, batchMode) { if (batchMode) null else generateQrBitmap(text, size) }
+    val batchItems = remember(text, size, batchMode) {
         if (batchMode) {
             text.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(20)
                 .mapNotNull { label -> generateQrBitmap(label, size)?.let { label to it } }
@@ -121,6 +124,11 @@ fun QrCodeTool() {
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        OutlinedButton(onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("从图片识别二维码") }
+        if (decoded.isNotEmpty()) SectionCard("识别结果 · 仅显示内容") {
+            Text(decoded)
+            com.jisuanyusuiji.toolbox.ui.components.CopyButton(decoded)
+        }
         SectionCard(title = "二维码内容（本地生成，不上传）") {
             LabeledField(
                 value = text,

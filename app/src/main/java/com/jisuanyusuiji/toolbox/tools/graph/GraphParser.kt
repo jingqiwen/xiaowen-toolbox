@@ -14,7 +14,8 @@ class GraphParser(
     private val s = src.lowercase()
         .replace("π", "pi")
         .replace("−", "-")
-        .replace("×", "*")
+        .replace("（", "(").replace("）", ")").replace("，", ",")
+        .replace("²", "^2").replace("³", "^3").replace("×", "*")
         .replace("÷", "/")
     private var pos = 0
 
@@ -28,6 +29,7 @@ class GraphParser(
     }
 
     fun parse(): Double {
+        require(s.length <= 512) { "表达式过长" }
         val v = expression()
         skipSpaces()
         if (pos < s.length) fail("存在无法识别的字符")
@@ -47,21 +49,21 @@ class GraphParser(
     }
 
     private fun term(): Double {
-        var v = power()
+        var v = unary()
         while (true) {
             skipSpaces()
             when (val c = peek()) {
-                '*' -> { pos++; v *= power() }
+                '*' -> { pos++; v *= unary() }
                 '/' -> {
                     pos++
-                    val d = power()
+                    val d = unary()
                     if (d == 0.0) throw IllegalArgumentException("除数不能为 0")
                     v /= d
                 }
                 // 隐式乘法：2x、3sinx、2(x+1)、(x+1)(x-1)
-                '(' -> v *= power()
+                '(' -> v *= unary()
                 else -> {
-                    if (c != null && (c.isLetter() || c.isDigit() || c == '.')) v *= power()
+                    if (c != null && (c.isLetter() || c.isDigit() || c == '.')) v *= unary()
                     else return v
                 }
             }
@@ -69,11 +71,11 @@ class GraphParser(
     }
 
     private fun power(): Double {
-        val base = unary()
+        val base = postfix()
         skipSpaces()
         if (peek() == '^') {
             pos++
-            return base.pow(power())
+            return base.pow(unary())
         }
         return base
     }
@@ -83,7 +85,7 @@ class GraphParser(
         return when (peek()) {
             '+' -> { pos++; unary() }
             '-' -> { pos++; -unary() }
-            else -> postfix()
+            else -> power()
         }
     }
 
@@ -137,7 +139,11 @@ class GraphParser(
     private fun identifier(): Double {
         val start = pos
         while (pos < s.length && (s[pos].isLetter() || s[pos] == '_')) pos++
+        if (s.startsWith("log2", start) || s.startsWith("atan2", start)) pos++
         val name = s.substring(start, pos)
+        if (name == "pi") return Math.PI
+        if (name == "e") return Math.E
+        variables(name)?.let { return it }
         skipSpaces()
         if (peek() == '(') {
             pos++
@@ -175,8 +181,14 @@ class GraphParser(
     }
 
     private fun call(name: String, args: List<Double>): Double {
-        fun one(): Double = args.getOrNull(0) ?: throw IllegalArgumentException("$name 需要参数")
-        fun two(): Pair<Double, Double> = (args.getOrNull(0) ?: 0.0) to (args.getOrNull(1) ?: 0.0)
+        val arity = when (name) {
+            "min", "max", "pow", "mod", "atan2" -> 2
+            "if" -> 3
+            else -> 1
+        }
+        require(args.size == arity) { "$name 需要 $arity 个参数" }
+        fun one() = args[0]
+        fun two() = args[0] to args[1]
         return when (name) {
             "sin" -> kotlin.math.sin(one())
             "cos" -> kotlin.math.cos(one())
@@ -203,7 +215,7 @@ class GraphParser(
             "pow" -> { val (a, b) = two(); a.pow(b) }
             "mod" -> { val (a, b) = two(); a % b }
             "atan2" -> { val (a, b) = two(); kotlin.math.atan2(a, b) }
-            "if" -> { if (args.size >= 3) (if (args[0] != 0.0) args[1] else args[2]) else Double.NaN }
+            "if" -> { if (args[0] != 0.0) args[1] else args[2] }
             else -> throw IllegalArgumentException("不支持的函数：$name")
         }
     }

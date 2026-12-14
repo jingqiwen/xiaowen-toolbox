@@ -46,7 +46,7 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
-private val CURVE_COLORS = listOf(0xFFE53935, 0xFF1E88E5, 0xFF43A047)
+private val CURVE_COLORS = listOf(0xFF005CD2, 0xFFDB4417, 0xFF00836D)
 
 private data class VarHolder(
     var x: Double = 0.0,
@@ -96,17 +96,19 @@ fun FunctionGraphTool() {
     var b by remember { mutableStateOf(1f) }
     var c by remember { mutableStateOf(1f) }
     var d by remember { mutableStateOf(1f) }
-    var marks by remember { mutableStateOf(listOf<String>()) }
+    var trace by remember { mutableStateOf(.5f) }
+    var marks by remember(mode, e1, e2, e3, a, b, c, d, xMin, xMax, yMin, yMax) { mutableStateOf(listOf<String>()) }
     var error by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf<SavedMedia?>(null) }
 
     val range = remember(xMin, xMax, yMin, yMax) {
-        val x1 = xMin.toDoubleOrNull() ?: -10.0
-        val x2 = xMax.toDoubleOrNull() ?: 10.0
-        val y1 = yMin.toDoubleOrNull() ?: -10.0
-        val y2 = yMax.toDoubleOrNull() ?: 10.0
-        if (x1 < x2 && y1 < y2) doubleArrayOf(x1, x2, y1, y2) else doubleArrayOf(-10.0, 10.0, -10.0, 10.0)
+        val x1 = xMin.toDoubleOrNull() ?: Double.NaN
+        val x2 = xMax.toDoubleOrNull() ?: Double.NaN
+        val y1 = yMin.toDoubleOrNull() ?: Double.NaN
+        val y2 = yMax.toDoubleOrNull() ?: Double.NaN
+        if (validAxis(x1, x2) && validAxis(y1, y2)) doubleArrayOf(x1, x2, y1, y2) else null
     }
+    val window = range ?: doubleArrayOf(-10.0, 10.0, -10.0, 10.0)
 
     fun holderAt(x: Double, y: Double, t: Double, theta: Double) = VarHolder().apply {
         this.x = x; this.y = y; this.t = t; this.theta = theta
@@ -117,49 +119,47 @@ fun FunctionGraphTool() {
         val h = holderAt(0.0, 0.0, 0.0, 0.0)
         fun f(expr: String, x: Double): Double? { h.x = x; return eval(expr, h) }
         val result = mutableListOf<String>()
-        val step = (range[1] - range[0]) / 400.0
-        // 零点
-        var prev = f(e1, range[0])
-        for (i in 1..400) {
-            val x = range[0] + i * step
-            val cur = f(e1, x)
-            if (prev != null && cur != null && prev * cur < 0) {
-                val root = x - step * cur / (cur - prev)
-                result.add("零点：x ≈ ${"%.3f".format(root)}")
-            }
-            prev = cur
-        }
-        // 极值（斜率变号）
-        var prevSlope: Double? = null
-        var i = 2
-        while (i <= 400) {
-            val x1 = range[0] + (i - 2) * step
-            val x2 = range[0] + (i - 1) * step
-            val x3 = range[0] + i * step
-            val y1 = f(e1, x1); val y2 = f(e1, x2); val y3 = f(e1, x3)
-            if (y1 != null && y2 != null && y3 != null) {
-                val slope = (y3 - y1) / (2 * step)
-                if (prevSlope != null && prevSlope!! * slope < 0) {
-                    result.add("极值点：x ≈ ${"%.3f".format(x2)}，y ≈ ${"%.3f".format(y2)}")
-                }
-                prevSlope = slope
-            }
-            i += 2
-        }
-        // 交点（前两条曲线）
-        if (e2.isNotBlank()) {
-            var p1 = f(e1, range[0]); var p2 = f(e2, range[0])
-            for (i2 in 1..400) {
-                val x = range[0] + i2 * step
-                val c1 = f(e1, x); val c2 = f(e2, x)
-                if (p1 != null && p2 != null && c1 != null && c2 != null) {
-                    if ((p1 - p2) * (c1 - c2) < 0) {
-                        result.add("交点：x ≈ ${"%.3f".format(x)}")
+        val step = (window[1] - window[0]) / 400.0
+        fun zeroes(label: String, fn: (Double) -> Double?) {
+            var previous = fn(window[0])
+            if (previous == 0.0) result.add("$label  x ≈ ${formatTick(window[0])}")
+            for (i in 1..400) {
+                val x = window[0] + i * step
+                val curr = fn(x)
+                if (curr != null && previous != null && previous != 0.0 &&
+                    (curr == 0.0 || (curr < 0) != (previous < 0))) {
+                    var l = x - step
+                    var r = x
+                    val sign = previous < 0
+                    for (j in 1..42) {
+                        val mid = (l + r) / 2
+                        val v = fn(mid) ?: break
+                        if ((v < 0) == sign) l = mid else r = mid
+                    }
+                    val root = if (curr == 0.0) x else (l + r) / 2
+                    if (abs(fn(root) ?: Double.POSITIVE_INFINITY) < 1e-6) {
+                        result.add("$label  x ≈ ${formatTick(root)}")
                     }
                 }
-                p1 = c1; p2 = c2
+                previous = curr
             }
         }
+        zeroes("零点") { f(e1, it) }
+        for (i in 1 until 400) {
+            val x = window[0] + i * step
+            val left = f(e1,x-step) ?: continue
+            val mid = f(e1,x) ?: continue
+            val right = f(e1,x+step) ?: continue
+            if ((mid < left && mid < right) || (mid > left && mid > right)) {
+                result.add("极值附近  x ≈ ${formatTick(x)}，y ≈ ${formatTick(mid)}")
+            }
+        }
+        if (e2.isNotBlank()) zeroes("交点") { x ->
+            val first = f(e1,x)
+            val second = f(e2,x)
+            if (first != null && second != null) first - second else null
+        }
+        if (result.isEmpty()) result.add("当前范围内未检测到特征点，可调整范围后重试")
         marks = result.take(20)
     }
 
@@ -177,7 +177,7 @@ fun FunctionGraphTool() {
 
     fun drawGraph(width: Float, height: Float, draw: androidx.compose.ui.graphics.drawscope.DrawScope, exported: Boolean = false) {
         with(draw) {
-            val x1 = range[0]; val x2 = range[1]; val y1 = range[2]; val y2 = range[3]
+            val x1 = window[0]; val x2 = window[1]; val y1 = window[2]; val y2 = window[3]
             fun sx(x: Double) = ((x - x1) / (x2 - x1) * width).toFloat()
             fun sy(y: Double) = (height - (y - y1) / (y2 - y1) * height).toFloat()
             val gridColor = Color(0x22000000)
@@ -242,19 +242,24 @@ fun FunctionGraphTool() {
                 "显函数 y=f(x)" -> {
                     listOf(e1, e2, e3).forEachIndexed { index, expr ->
                         if (expr.isBlank()) return@forEachIndexed
-                        val points = mutableListOf<androidx.compose.ui.geometry.Offset>()
-                        val n = 500
-                        for (i in 0..n) {
-                            val x = x1 + (x2 - x1) * i / n
+                        var prev: androidx.compose.ui.geometry.Offset? = null
+                        val ink = Color(CURVE_COLORS[index].toInt())
+                        for (i in 0..600) {
+                            val x = x1 + (x2 - x1) * i / 600
                             h.x = x
-                            val y = eval(expr, h) ?: continue
-                            if (y < y1 - (y2 - y1) || y > y2 + (y2 - y1)) { points.clear(); continue }
-                            points.add(androidx.compose.ui.geometry.Offset(sx(x), sy(y)))
+                            val y = eval(expr, h)
+                            val point = if (y != null && y in (y1 - (y2 - y1))..(y2 + (y2 - y1)))
+                                androidx.compose.ui.geometry.Offset(sx(x), sy(y)) else null
+                            if (prev != null && point != null && abs(prev.y - point.y) < height)
+                                drawLine(ink, prev, point, strokeWidth = 2.dp.toPx())
+                            prev = point
                         }
-                        for (i in 1 until points.size) {
-                            val a1 = points[i - 1]; val b1 = points[i]
-                            if (abs(a1.y - b1.y) > height) continue
-                            drawLine(Color(CURVE_COLORS[index % CURVE_COLORS.size].toInt()), a1, b1, strokeWidth = if (exported) 4f else 3f)
+                        h.x = x1 + (x2 - x1) * trace
+                        val y = eval(expr, h)
+                        if (y != null && y in y1..y2) {
+                            val point = androidx.compose.ui.geometry.Offset(sx(h.x), sy(y))
+                            drawCircle(Color.White, 6.dp.toPx(), point)
+                            drawCircle(ink, 4.dp.toPx(), point)
                         }
                     }
                 }
@@ -382,12 +387,29 @@ fun FunctionGraphTool() {
             ParamSlider("c", c) { c = it }
             ParamSlider("d", d) { d = it }
         }
-        Button(
+        if (range == null) ErrorText("请输入递增且有效的坐标范围，跨距需在 10⁻⁸ 到 10¹² 之间。当前使用默认范围。")
+        if (mode == "显函数 y=f(x)") Button(
             onClick = { computeMarks() },
             modifier = Modifier.fillMaxWidth()
         ) { Text("计算零点 / 极值 / 交点") }
 
         SectionCard(title = "图像（本地绘制）") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("放大" to .5, "缩小" to 2.0, "复位" to 0.0).forEach { (label, scale) ->
+                    androidx.compose.material3.TextButton(onClick = {
+                        fun edge(i: Int, right: Boolean): String {
+                            val center = (window[i] + window[i+1]) / 2
+                            val half = (window[i+1] - window[i]) * scale / 2
+                            return if (scale == 0.0) (if (right) "10" else "-10")
+                                else (center + if (right) half else -half).toString()
+                        }
+                        xMin = edge(0,false)
+                        xMax = edge(0,true)
+                        yMin = edge(2,false)
+                        yMax = edge(2,true)
+                    }) { Text(label) }
+                }
+            }
             Canvas(
                 Modifier
                     .fillMaxWidth()
@@ -398,12 +420,24 @@ fun FunctionGraphTool() {
                         drawLayer(graphicsLayer)
                     }
             ) {
+                drawRect(Color.White)
                 drawGraph(size.width, size.height, this)
+            }
+            if (mode == "显函数 y=f(x)") {
+                val x = window[0] + (window[1] - window[0]) * trace
+                Slider(value = trace, onValueChange = { trace = it })
+                Text("追踪  x = " + formatTick(x), style = MaterialTheme.typography.titleMedium)
+                listOf(e1, e2, e3).forEachIndexed { i, expr ->
+                    if (expr.isNotBlank()) {
+                        val y = eval(expr, holderAt(x,0.0,0.0,0.0))
+                        Text("y${i+1}   ${y?.let(::formatTick) ?: "无定义或表达式有误"}", color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "坐标轴标注：x 每格 ${formatTick(niceStep((range[1] - range[0]) / 10.0))}，" +
-                    "y 每格 ${formatTick(niceStep((range[3] - range[2]) / 10.0))}，原点为 O，标注随范围自动调整。",
+                "坐标轴标注：x 每格 ${formatTick(niceStep((window[1] - window[0]) / 10.0))}，" +
+                    "y 每格 ${formatTick(niceStep((window[3] - window[2]) / 10.0))}，原点为 O，标注随范围自动调整。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -471,3 +505,6 @@ private fun niceStep(raw: Double): Double {
         else -> 10.0 * base
     }
 }
+
+internal fun validAxis(lo: Double, hi: Double): Boolean =
+    hi - lo in 1e-8..1e12 && hi - lo > 32 * maxOf(Math.ulp(lo), Math.ulp(hi))

@@ -78,7 +78,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             val json = Net.get("https://api.github.com/repos/jingqiwen/xiaowen-toolbox/releases/latest")
             checking = false
             if (json == null) {
-                updateMsg = "检查失败：无网络或服务暂时不可用"
+                updateMsg = "检查失败，可稍后重试或打开发布页查看。"
+                if (Prefs.networkEnabled.value) updateUrl = "https://github.com/jingqiwen/xiaowen-toolbox/releases/latest"
                 return@launch
             }
             try {
@@ -154,7 +155,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("允许联网", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            "用于：背单词在线补充释义/例句、检查更新。\n不会上传任何个人数据；关闭后所有功能仍可离线使用。",
+                            "用于：背单词在线补充释义/例句、检查更新。\n在线查词会发送所查询的单词。关闭后仍可使用本地功能。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -217,7 +218,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Text("小温工具箱 v${BuildConfig.VERSION_NAME}（Android 版）")
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "共 78 个工具：随机 10、计算与转换 21、文本与编码 11、影音与图像 14、函数绘图 3、学习查询 5、实用工具 14。\n" +
+                    "共 ${com.jisuanyusuiji.toolbox.data.ToolRegistry.all.size} 个工具，支持分类搜索、收藏与桌面快捷方式。\n" +
                         "本 App 仅支持 Android，不提供 iOS / 网页版。\n" +
                         "默认完全离线可用；联网为可选功能（在线词典、检查更新），可在上方关闭。",
                     style = MaterialTheme.typography.bodyMedium,

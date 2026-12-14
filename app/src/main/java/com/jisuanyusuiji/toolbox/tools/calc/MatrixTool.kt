@@ -33,9 +33,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import kotlin.math.abs
 
-private fun f(v: Double): String = try {
-    BigDecimal(v).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-} catch (_: Exception) { v.toString() }
+private fun f(v: Double): String = if (v.isFinite()) prettyNumber(v) else "数值溢出"
 
 private fun parseMatrix(values: List<String>, rows: Int, cols: Int): Array<DoubleArray>? {
     val m = Array(rows) { DoubleArray(cols) }

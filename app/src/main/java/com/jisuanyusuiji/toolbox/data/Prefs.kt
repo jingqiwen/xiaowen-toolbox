@@ -108,6 +108,8 @@ object Prefs {
         saveList(KEY_RECENT, items)
     }
 
+    fun clearRecents() = saveList(KEY_RECENT, emptyList())
+
     fun recents(): List<String> = list(KEY_RECENT)
 
     // ---------- 清空 ----------

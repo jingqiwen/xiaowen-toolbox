@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -208,10 +209,15 @@ fun FormulaTool() {
                 val myNote = book.note(key)
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
                 ) {
                     Column(Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.Top) {
+                            androidx.compose.foundation.Image(
+                                androidx.compose.ui.res.painterResource(if (favorite) com.jisuanyusuiji.toolbox.R.drawable.art_favorite else com.jisuanyusuiji.toolbox.R.drawable.art_idea),
+                                null, Modifier.width(36.dp).height(36.dp).padding(end = 8.dp)
+                            )
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     formula.name,

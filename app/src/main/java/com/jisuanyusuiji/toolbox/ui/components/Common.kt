@@ -1,6 +1,21 @@
 package com.jisuanyusuiji.toolbox.ui.components
 
 import android.content.Context
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.res.painterResource
+import com.jisuanyusuiji.toolbox.MainActivity
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -57,42 +72,69 @@ import androidx.compose.ui.unit.sp
 import com.jisuanyusuiji.toolbox.data.Prefs
 import com.jisuanyusuiji.toolbox.data.ToolDef
 
-/** 每个工具页面的通用外壳：返回按钮、标题、收藏星标。 */
+@Composable
+fun FavoriteIcon(saved: Boolean, name: String) {
+    if (saved) Image(painterResource(com.jisuanyusuiji.toolbox.R.drawable.art_favorite),
+        "取消收藏$name", Modifier.size(22.dp))
+    else Icon(Icons.Default.Star, "收藏$name", Modifier.size(21.dp), tint = MaterialTheme.colorScheme.outline.copy(alpha = .52f))
+}
+
+private fun pinTool(context: Context, tool: ToolDef) {
+    val result = runCatching {
+        val manager = context.getSystemService(ShortcutManager::class.java) ?: return@runCatching false
+        if (!manager.isRequestPinShortcutSupported) return@runCatching false
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            putExtra(MainActivity.EXTRA_OPEN_TOOL, tool.id)
+        }
+        val shortcut = ShortcutInfo.Builder(context, tool.id).setShortLabel(tool.name)
+            .setIcon(android.graphics.drawable.Icon.createWithResource(context, tool.iconRes))
+            .setIntent(intent).build()
+        manager.requestPinShortcut(shortcut, null)
+    }.getOrDefault(false)
+    if (!result) Toast.makeText(context, "当前桌面无法添加快捷方式", Toast.LENGTH_SHORT).show()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ToolHost(tool: ToolDef, onBack: () -> Unit) {
     var favorite by remember(tool.id) { mutableStateOf(Prefs.isFavorite(tool.id)) }
 
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+    if (details) AlertDialog(
+        onDismissRequest = { details = false },
+        icon = { Image(painterResource(tool.iconRes), null, Modifier.size(80.dp)) },
+        title = { Text(tool.name) }, text = { Text(tool.desc) },
+        confirmButton = { TextButton(onClick = { details = false }) { Text("知道了") } }
+    )
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(tool.name, style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            tool.desc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Image(painterResource(tool.iconRes), null, Modifier.size(36.dp))
+                        Text(tool.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text("‹ 返回", style = MaterialTheme.typography.titleMedium)
-                    }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 },
                 actions = {
-                    TextButton(onClick = {
-                        favorite = Prefs.toggleFavorite(tool.id)
-                    }) {
-                        Text(
-                            if (favorite) "★" else "☆",
-                            fontSize = 22.sp,
-                            color = if (favorite) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    IconButton(onClick = { favorite = Prefs.toggleFavorite(tool.id) }) {
+                        FavoriteIcon(favorite, tool.name)
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "更多操作") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("添加到桌面") }, onClick = {
+                                menu = false
+                                pinTool(context, tool)
+                            })
+                            DropdownMenuItem(text = { Text("工具说明") }, onClick = { menu = false; details = true })
+                        }
                     }
                 }
             )
@@ -101,7 +143,7 @@ fun ToolHost(tool: ToolDef, onBack: () -> Unit) {
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(padding).imePadding()
         ) {
             tool.screen()
         }
@@ -116,12 +158,14 @@ fun SectionCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(20.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             if (title != null) {
                 Text(
-                    title,
+                    title.replaceFirst(Regex("""^[^\p{L}\p{N}（(]+\s+"""), ""),
+                    fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -147,6 +191,7 @@ fun LabeledField(
         onValueChange = onChange,
         label = { Text(label) },
         modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
         singleLine = singleLine,
         minLines = if (singleLine) 1 else minLines,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType)
@@ -168,7 +213,7 @@ fun Stepper(
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         FilledTonalButton(
             onClick = { if (value > range.first) onChange(value - 1) },
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier.size(48.dp),
             contentPadding = PaddingValues(0.dp),
             enabled = value > range.first
         ) { Text("−", fontSize = 18.sp) }
@@ -181,7 +226,7 @@ fun Stepper(
         )
         FilledTonalButton(
             onClick = { if (value < range.last) onChange(value + 1) },
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier.size(48.dp),
             contentPadding = PaddingValues(0.dp),
             enabled = value < range.last
         ) { Text("+", fontSize = 18.sp) }
@@ -222,10 +267,16 @@ fun <T> ChoiceChips(
 }
 
 @Composable
-fun CopyButton(text: String, enabled: Boolean = text.isNotBlank(), modifier: Modifier = Modifier) {
+fun CopyButton(text: String, enabled: Boolean = text.isNotBlank(), modifier: Modifier = Modifier, label: String = "复制") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(text) { copied = false }
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1600)
+            copied = false
+        }
+    }
     OutlinedButton(
         onClick = {
             clipboard.setText(AnnotatedString(text))
@@ -233,7 +284,7 @@ fun CopyButton(text: String, enabled: Boolean = text.isNotBlank(), modifier: Mod
         },
         enabled = enabled,
         modifier = modifier
-    ) { Text(if (copied) "✅ 已复制" else "📋 复制") }
+    ) { Text(if (copied) "已复制" else label) }
 }
 
 @Composable
@@ -243,7 +294,7 @@ fun ShareButton(text: String, title: String = "分享文本", modifier: Modifier
         onClick = { shareText(context, text, title) },
         enabled = text.isNotBlank(),
         modifier = modifier
-    ) { Text("📤 导出/分享") }
+    ) { Text("分享") }
 }
 
 fun shareText(context: Context, text: String, title: String) {
@@ -315,15 +366,21 @@ fun SelectorField(
             onDismissRequest = { show = false },
             title = { Text("选择$label") },
             text = {
-                LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                    items(options) { option ->
+                Column {
+                    var query by remember { mutableStateOf("") }
+                    if (options.size >= 7) LabeledField(query, { query = it }, "搜索选项")
+                    val filtered = options.filter { it.contains(query.trim(), ignoreCase = true) }
+                    if (filtered.isEmpty()) Text("没有匹配项", Modifier.padding(12.dp))
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(filtered) { option ->
                         TextButton(
                             onClick = {
                                 onSelect(option)
                                 show = false
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(option, modifier = Modifier.fillMaxWidth()) }
+                        ) { Text(if (option == value) "✓  $option" else option, modifier = Modifier.fillMaxWidth()) }
+                    }
                     }
                 }
             },

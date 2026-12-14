@@ -27,11 +27,14 @@ object CalcExpr {
         val ok: Boolean get() = error == null
     }
 
-    fun evaluate(input: String, degrees: Boolean = false): EvalResult {
+    @JvmOverloads
+    fun evaluate(input: String, degrees: Boolean = false, grads: Boolean = false): EvalResult {
         if (input.isBlank()) return EvalResult(error = "请输入表达式")
+        if (input.length > 512) return EvalResult(error = "表达式过长（最多 512 字符）")
         return try {
             var normalized = input
-                .replace("×", "*")
+                .replace("（", "(").replace("）", ")").replace("，", ",")
+                .replace("²", "^2").replace("³", "^3").replace("×", "*")
                 .replace("÷", "/")
                 .replace("−", "-")
                 .replace("π", "pi")
@@ -41,13 +44,17 @@ object CalcExpr {
             val open = normalized.count { it == '(' }
             val close = normalized.count { it == ')' }
             if (open > close) normalized += ")".repeat(open - close)
-            EvalResult(value = Parser(normalized, degrees).parse())
+            val result = Parser(normalized, degrees, grads).parse()
+            if (result.isFinite()) EvalResult(value = result)
+            else EvalResult(error = "结果超出实数范围或函数定义域")
+        } catch (_: StackOverflowError) {
+            EvalResult(error = "表达式嵌套过深")
         } catch (e: Exception) {
             EvalResult(error = e.message ?: "表达式格式错误")
         }
     }
 
-    private class Parser(src: String, private val degrees: Boolean) {
+    private class Parser(src: String, private val degrees: Boolean, private val grads: Boolean) {
         private val s = src.lowercase()
         private var pos = 0
 
@@ -71,21 +78,21 @@ object CalcExpr {
         }
 
         private fun term(): Double {
-            var value = power()
+            var value = unary()
             while (true) {
                 skipSpaces()
                 when (val c = peek()) {
-                    '*' -> { pos++; value *= power() }
+                    '*' -> { pos++; value *= unary() }
                     '/' -> {
                         pos++
-                        val divisor = power()
+                        val divisor = unary()
                         if (divisor == 0.0) fail("除数不能为 0")
                         value /= divisor
                     }
                     // 隐式乘法：9π、2pi、3sin(2)、2(3+1)、(1+2)(3+4)、(2)3 等
-                    '(' -> value *= power()
+                    '(' -> value *= unary()
                     else -> {
-                        if (c != null && (c.isLetter() || c.isDigit() || c == '.')) value *= power()
+                        if (c != null && (c.isLetter() || c.isDigit() || c == '.')) value *= unary()
                         else return value
                     }
                 }
@@ -93,11 +100,11 @@ object CalcExpr {
         }
 
         private fun power(): Double {
-            val base = unary()
+            val base = postfix()
             skipSpaces()
             if (peek() == '^') {
                 pos++
-                val exponent = power() // 右结合：2^3^2 = 2^(3^2)
+                val exponent = unary() // 右结合：2^3^2 = 2^(3^2)
                 return base.pow(exponent)
             }
             return base
@@ -108,7 +115,7 @@ object CalcExpr {
             return when (peek()) {
                 '+' -> { pos++; unary() }
                 '-' -> { pos++; -unary() }
-                else -> postfix()
+                else -> power()
             }
         }
 
@@ -148,13 +155,14 @@ object CalcExpr {
             if (c.isDigit() || c == '.') return number()
             if (c.isLetter()) return identifier()
             fail("意外的字符：$c")
-            return 0.0
         }
 
         private fun identifier(): Double {
             val start = pos
             while (pos < s.length && (s[pos].isLetter())) pos++
             val name = s.substring(start, pos)
+            if (name == "pi") return Math.PI
+            if (name == "e") return Math.E
             skipSpaces()
             if (peek() == '(') {
                 pos++
@@ -170,23 +178,27 @@ object CalcExpr {
                 expect(')')
                 return function(name, first)
             }
-            return when (name) {
-                "pi" -> kotlin.math.PI
-                "e" -> kotlin.math.E
-                else -> fail("未知常量或函数：$name")
-            }
+            fail("未知常量或函数：$name")
         }
 
-        private fun toRadians(x: Double): Double = if (degrees) Math.toRadians(x) else x
-        private fun fromRadians(x: Double): Double = if (degrees) Math.toDegrees(x) else x
+        private fun toRadians(x: Double): Double = if (grads) x * Math.PI / 200 else if (degrees) Math.toRadians(x) else x
+        private fun fromRadians(x: Double): Double = if (grads) x * 200 / Math.PI else if (degrees) Math.toDegrees(x) else x
 
         private fun function(name: String, x: Double): Double = when (name) {
             "sin" -> sin(toRadians(x))
             "cos" -> cos(toRadians(x))
-            "tan" -> tan(toRadians(x))
+            "tan" -> if (abs(cos(toRadians(x))) < 1e-15) fail("此角度的正切无定义") else tan(toRadians(x))
             "asin", "arcsin" -> fromRadians(asin(x))
             "acos", "arccos" -> fromRadians(acos(x))
             "atan", "arctan" -> fromRadians(atan(x))
+            "asinh" -> kotlin.math.asinh(x)
+            "acosh" -> kotlin.math.acosh(x)
+            "atanh" -> kotlin.math.atanh(x)
+            "int" -> kotlin.math.truncate(x)
+            "floor" -> kotlin.math.floor(x)
+            "ceil" -> kotlin.math.ceil(x)
+            "round" -> kotlin.math.round(x)
+            "sgn" -> kotlin.math.sign(x)
             "sinh" -> sinh(x)
             "cosh" -> cosh(x)
             "tanh" -> tanh(x)
@@ -201,6 +213,17 @@ object CalcExpr {
         }
 
         private fun function2(name: String, x: Double, y: Double): Double = when (name) {
+            "mod" -> if (y == 0.0) fail("除数不能为零") else x % y
+            "min" -> minOf(x, y)
+            "max" -> maxOf(x, y)
+            "root" -> {
+                if (y == 0.0) fail("根指数不能为 0")
+                if (x < 0 && abs(y % 2.0) == 1.0) -(-x).pow(1.0 / y) else x.pow(1.0 / y)
+            }
+            "randint" -> {
+                if (x % 1 != 0.0 || y % 1 != 0.0 || x > y || x < Int.MIN_VALUE || y > Int.MAX_VALUE) fail("需要两个递增的 32 位整数")
+                kotlin.random.Random.nextLong(x.toLong(), y.toLong() + 1).toDouble()
+            }
             "ncr", "c" -> combination(x, y)
             "npr", "p" -> permutation(x, y)
             "log" -> {
@@ -209,15 +232,25 @@ object CalcExpr {
             else -> fail("不支持的双参数函数：$name")
         }
 
+        private fun validate(n: Double, r: Double) {
+            if (!n.isFinite() || !r.isFinite() || n % 1 != 0.0 || r % 1 != 0.0 ||
+                r < 0 || n < r || n > 9_007_199_254_740_991.0) fail("排列组合需要整数且 0 ≤ r ≤ n，n 不能超过安全整数范围")
+        }
+
         private fun combination(n: Double, r: Double): Double {
-            if (r < 0 || n < 0 || r > n) fail("组合数参数无效")
+            validate(n, r)
+            val k = minOf(r, n - r).toInt()
             var result = 1.0
-            for (i in 1..r.toInt()) result = result * (n - r.toInt() + i) / i
+            for (i in 1..k) {
+                result *= (n - k + i) / i
+                if (!result.isFinite()) fail("组合数过大")
+            }
             return result
         }
 
         private fun permutation(n: Double, r: Double): Double {
-            if (r < 0 || n < 0 || r > n) fail("排列数参数无效")
+            validate(n, r)
+            if (r > 170) fail("排列数过大")
             var result = 1.0
             for (i in 0 until r.toInt()) result *= (n - i)
             return result

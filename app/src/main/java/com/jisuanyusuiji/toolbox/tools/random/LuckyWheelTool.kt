@@ -126,10 +126,10 @@ fun LuckyWheelTool() {
         if (items.isEmpty() || spinning) return
         error = ""
         Sfx.tick()
-        val total = items.sumOf { it.weight }
-        val r = Random.nextInt(total)
+        val total = items.sumOf { it.weight.toLong() }
+        val r = Random.nextLong(total)
         var chosenIndex = 0
-        var acc = 0
+        var acc = 0L
         for (i in items.indices) {
             acc += items[i].weight
             if (r < acc) { chosenIndex = i; break }
@@ -146,6 +146,7 @@ fun LuckyWheelTool() {
             spinning = true
             result = null
             rotation.animateTo(target, tween(durationMillis = 4200, easing = FastOutSlowInEasing))
+            rotation.snapTo((target % 360f + 360f) % 360f)
             if (chosenIndex in items.indices) {
                 result = items[chosenIndex].name
                 if (removeAfterWin && items.size > 1) {
@@ -171,7 +172,7 @@ fun LuckyWheelTool() {
                         .clickable { showEditor = true }
                 ) {
                     if (items.isEmpty()) return@Canvas
-                    val total = items.sumOf { it.weight }.toFloat()
+                    val total = items.sumOf { it.weight.toLong() }.toFloat()
                     val cx = size.width / 2f
                     val cy = size.height / 2f
                     val radius = size.minDimension / 2f - 4.dp.toPx()
@@ -194,7 +195,12 @@ fun LuckyWheelTool() {
                             topLeft = Offset(cx - radius, cy - radius),
                             size = androidx.compose.ui.geometry.Size(radius * 2, radius * 2)
                         )
-                        var angle = start + sweep / 2f
+                        var angle = ((start + sweep / 2f) % 360f + 360f) % 360f
+                        paint.color = if (androidx.core.graphics.ColorUtils.calculateLuminance(item.color.toInt()) > 0.22)
+                            android.graphics.Color.rgb(18, 33, 63) else android.graphics.Color.WHITE
+                        paint.textSize = minOf(15.sp.toPx(), radius * sweep * .0065f)
+                        val label = android.text.TextUtils.ellipsize(item.name, android.text.TextPaint(paint),
+                            radius * .56f, android.text.TextUtils.TruncateAt.END).toString()
                         var flip = false
                         if (angle > 90f && angle < 270f) { angle += 180f; flip = true }
                         drawIntoCanvas { canvas ->
@@ -203,21 +209,21 @@ fun LuckyWheelTool() {
                             canvas.rotate(angle)
                             val tx = if (flip) -radius * 0.58f else radius * 0.58f
                             val ty = -(paint.descent() + paint.ascent()) / 2f
-                            canvas.nativeCanvas.drawText(item.name, tx, ty, paint)
+                            canvas.nativeCanvas.drawText(label, tx, ty, paint)
                             canvas.restore()
                         }
                         cumulative += item.weight
                     }
                     drawCircle(Color.White, radius = radius, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
                     drawCircle(Color.White, radius = 26.dp.toPx(), center = Offset(cx, cy))
-                    drawCircle(Color(0xFF37474F), radius = 22.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(Color(0xFF163568), radius = 22.dp.toPx(), center = Offset(cx, cy))
                     val pointer = Path().apply {
                         moveTo(cx - 14.dp.toPx(), 2.dp.toPx())
                         lineTo(cx + 14.dp.toPx(), 2.dp.toPx())
                         lineTo(cx, 34.dp.toPx())
                         close()
                     }
-                    drawPath(pointer, Color(0xFFD32F2F))
+                    drawPath(pointer, Color(0xFFFF563B))
                 }
             }
 
@@ -335,7 +341,7 @@ private fun WheelEditorDialog(
     onChange: (List<WheelItem>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val totalWeight = items.sumOf { it.weight }.coerceAtLeast(1)
+    val totalWeight = items.sumOf { it.weight.toLong() }.coerceAtLeast(1)
 
     fun update(index: Int, name: String? = null, weight: Int? = null, color: Long? = null) {
         val list = items.toMutableList()

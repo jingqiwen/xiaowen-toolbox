@@ -136,6 +136,7 @@ fun NotesTool() {
     }
 
     editing?.let { note ->
+        var deleting by remember(note.id) { mutableStateOf(false) }
         var title by remember(note.id) { mutableStateOf(note.title) }
         var content by remember(note.id) { mutableStateOf(note.content) }
         AlertDialog(
@@ -166,10 +167,7 @@ fun NotesTool() {
                     if (isNew) {
                         notes = (notes + NoteItem(note.id, title, content, now)).toMutableList()
                     } else {
-                        note.title = title
-                        note.content = content
-                        note.updated = now
-                        notes = notes.toMutableList()
+                        notes = notes.map { if (it.id == note.id) NoteItem(note.id, title, content, now) else it }.toMutableList()
                     }
                     saveNotes(store, notes)
                     editing = null
@@ -179,10 +177,11 @@ fun NotesTool() {
                 Row {
                     if (!isNew) {
                         TextButton(onClick = {
+                            if (!deleting) { deleting = true; return@TextButton }
                             notes = notes.filterNot { it.id == note.id }.toMutableList()
                             saveNotes(store, notes)
                             editing = null
-                        }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                        }) { Text(if (deleting) "确认删除" else "删除", color = MaterialTheme.colorScheme.error) }
                     }
                     TextButton(onClick = { editing = null }) { Text("取消") }
                 }

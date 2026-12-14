@@ -86,16 +86,28 @@ private fun normalInv(p: Double): Double {
     }
 }
 
-private fun combination(n: Int, k: Int): Double {
-    if (k < 0 || k > n) return 0.0
-    var result = 1.0
-    for (i in 1..k) result = result * (n - k + i) / i
-    return result
+// 对数域递推避免 n!、λ^k 溢出。返回单点概率与累计概率。
+internal fun discreteProbability(n: Int?, p: Double, k: Int): Pair<Double, Double> {
+    require(k in 0..100000 && p.isFinite()) { "k 应在 0 至 100000 之间" }
+    if (n == null) require(p > 0) { "λ 必须为正数" }
+    else {
+        require(n in k..100000 && p in 0.0..1.0) { "需满足 0 ≤ k ≤ n ≤ 100000 且 0 ≤ p ≤ 1" }
+        if (p == 0.0) return (if (k == 0) 1.0 else 0.0) to 1.0
+        if (p == 1.0) return if (k == n) 1.0 to 1.0 else 0.0 to 0.0
+    }
+    var term = if (n == null) -p else n * kotlin.math.ln1p(-p)
+    val logOdds = if (n == null) ln(p) else ln(p) - kotlin.math.ln1p(-p)
+    var sum = exp(term)
+    for (i in 1..k) {
+        term += logOdds - ln(i.toDouble()) + if (n == null) 0.0 else ln((n - i + 1).toDouble())
+        sum += exp(term)
+    }
+    return exp(term).coerceIn(0.0,1.0) to sum.coerceIn(0.0,1.0)
 }
 
 @Composable
-fun ProbabilityTool() {
-    var tab by remember { mutableStateOf("公式库") }
+fun ProbabilityTool(initialTab: String = "公式库") {
+    var tab by remember { mutableStateOf(initialTab) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("全部") }
 
@@ -215,6 +227,7 @@ private fun DistributionCalculator() {
                     val mu = p1.toDoubleOrNull() ?: throw IllegalArgumentException("μ 无效")
                     val sigma = p2.toDoubleOrNull() ?: throw IllegalArgumentException("σ 无效")
                     val p = p3.toDoubleOrNull() ?: throw IllegalArgumentException("概率 p 无效")
+                    require(sigma.isFinite() && sigma > 0 && p.isFinite()) { "请输入有效概率和正标准差" }
                     if (p <= 0 || p >= 1) throw IllegalArgumentException("p 必须在 (0,1) 之间")
                     val z = normalInv(p)
                     result = listOf("分位数 z" to "%.6f".format(z), "对应 X" to "%.6f".format(mu + sigma * z))
@@ -224,9 +237,7 @@ private fun DistributionCalculator() {
                     val p = p2.toDoubleOrNull() ?: throw IllegalArgumentException("p 无效")
                     val k = p3.toIntOrNull() ?: throw IllegalArgumentException("k 无效")
                     if (n < 0 || p !in 0.0..1.0 || k !in 0..n) throw IllegalArgumentException("参数范围错误")
-                    val pk = combination(n, k) * Math.pow(p, k.toDouble()) * Math.pow(1 - p, (n - k).toDouble())
-                    var cumulative = 0.0
-                    for (i in 0..k) cumulative += combination(n, i) * Math.pow(p, i.toDouble()) * Math.pow(1 - p, (n - i).toDouble())
+                    val (pk, cumulative) = discreteProbability(n,p,k)
                     result = listOf(
                         "P(X = k)" to "%.8f".format(pk),
                         "P(X ≤ k)" to "%.8f".format(cumulative),
@@ -238,16 +249,7 @@ private fun DistributionCalculator() {
                     val lambda = p1.toDoubleOrNull() ?: throw IllegalArgumentException("λ 无效")
                     val k = p2.toIntOrNull() ?: throw IllegalArgumentException("k 无效")
                     if (lambda <= 0 || k < 0) throw IllegalArgumentException("参数范围错误")
-                    var term = Math.pow(lambda, k.toDouble()) * exp(-lambda)
-                    var fact = 1.0
-                    for (i in 1..k) fact *= i
-                    val pk = term / fact
-                    var cumulative = 0.0
-                    for (i in 0..k) {
-                        var f = 1.0
-                        for (j in 1..i) f *= j
-                        cumulative += Math.pow(lambda, i.toDouble()) * exp(-lambda) / f
-                    }
+                    val (pk, cumulative) = discreteProbability(null,lambda,k)
                     result = listOf(
                         "P(X = k)" to "%.8f".format(pk),
                         "P(X ≤ k)" to "%.8f".format(cumulative),

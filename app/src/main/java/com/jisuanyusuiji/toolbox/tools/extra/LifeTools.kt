@@ -27,6 +27,8 @@ import com.jisuanyusuiji.toolbox.data.JsonStore
 import com.jisuanyusuiji.toolbox.ui.components.ChoiceChips
 import com.jisuanyusuiji.toolbox.ui.components.ErrorText
 import com.jisuanyusuiji.toolbox.ui.components.InfoRow
+import com.jisuanyusuiji.toolbox.ui.components.CopyButton
+import com.jisuanyusuiji.toolbox.ui.components.ShareButton
 import com.jisuanyusuiji.toolbox.ui.components.LabeledField
 import com.jisuanyusuiji.toolbox.ui.components.SectionCard
 import org.json.JSONArray
@@ -37,8 +39,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private fun d2(text: String): Double? = text.trim().toDoubleOrNull()
-private fun money2(v: Double): String = BigDecimal(v).setScale(2, RoundingMode.HALF_UP).toPlainString()
+private fun d2(text: String): Double? = text.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+private fun money2(v: Double): String = BigDecimal.valueOf(v).setScale(2, RoundingMode.HALF_UP).toPlainString()
 
 // ============================================================
 // 42. BMI 计算器（性别 + 分析）
@@ -71,6 +73,10 @@ fun BmiTool() {
         val bmi = w / (h * h)
         result = String.format(Locale.getDefault(), "BMI = %.1f", bmi)
 
+        if (a < 18) {
+            analysis = "未满 18 岁需结合年龄、性别和生长曲线评估。这里只显示 BMI，不使用成人分级或热量估算。"
+            return
+        }
         val category = when {
             bmi < 18.5 -> "偏瘦"
             bmi < 24 -> "正常"
@@ -80,15 +86,15 @@ fun BmiTool() {
         val bmr = if (gender == "男") 10 * w + 6.25 * hCm - 5 * a + 5 else 10 * w + 6.25 * hCm - 5 * a - 161
         val bodyFat = 1.2 * bmi + 0.23 * a - 10.8 * (if (gender == "男") 1 else 0) - 5.4
         val standardMin = 18.5 * h * h
-        val standardMax = 23.9 * h * h
+        val standardMax = 24.0 * h * h
         details = listOf(
             "性别" to gender,
             "年龄" to "${a.toInt()} 岁",
             "BMI 区间" to "$category（中国标准）",
-            "标准体重范围" to "${money2(standardMin)} ~ ${money2(standardMax)} kg",
+            "参考体重范围" to "${money2(standardMin)} 至低于 ${money2(standardMax)} kg",
             "基础代谢率 BMR（估算）" to "${money2(bmr)} kcal/天",
             "体脂率（估算）" to "${money2(bodyFat)}%",
-            "每日建议摄入（轻度活动）" to "${money2(bmr * 1.375)} kcal/天"
+            "轻度活动耗能估算" to "${money2(bmr * 1.375)} kcal/天"
         )
 
         analysis = buildString {
@@ -133,7 +139,7 @@ fun BmiTool() {
             }
         }
         SectionCard(title = "BMI 参考标准（中国成人）") {
-            Text("偏瘦：< 18.5\n正常：18.5 ~ 23.9\n超重：24 ~ 27.9\n肥胖：≥ 28", style = MaterialTheme.typography.bodyMedium)
+            Text("偏瘦：< 18.5\n正常：18.5 ~ <24\n超重：24 ~ <28\n肥胖：≥ 28", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -154,7 +160,7 @@ fun FuelConsumptionTool() {
         error = ""
         val km = d2(odometer)
         val l = d2(liters)
-        if (km == null || km <= 0 || l == null || l <= 0) { error = "请输入有效里程和加油量"; return }
+        if (km == null || km !in 0.001..1e9 || l == null || l !in 0.001..1e5) { error = "请输入有效里程和加油量"; return }
         val prev = records.firstOrNull()?.getDouble("odometer") ?: 0.0
         if (prev > 0 && km <= prev) { error = "本次里程必须大于上次里程（${money2(prev)} km）"; return }
         val obj = JSONObject()
@@ -176,7 +182,17 @@ fun FuelConsumptionTool() {
             Triple(cur.getString("date"), dist, cur.getDouble("liters"))
         } else null
     }
-    val avg = if (intervals.isNotEmpty()) intervals.sumOf { it.second } / intervals.sumOf { it.third } else 0.0
+    val avg = fuelPer100(intervals.sumOf { it.second }, intervals.sumOf { it.third })
+    var confirming by remember { mutableStateOf(false) }
+    if (confirming) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirming = false }, title = { Text("清空全部加油记录？") },
+        confirmButton = { TextButton(onClick = {
+            records = mutableListOf()
+            saveFuelRecords(store, records)
+            confirming = false
+        }) { Text("确认清空") } },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } }
+    )
 
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -191,8 +207,12 @@ fun FuelConsumptionTool() {
             ErrorText(error)
         }
         SectionCard(title = "统计（本地保存）") {
-            Text("平均油耗：${money2(avg)} L/100km", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("说明：平均油耗 = 各次加油区间行驶里程之和 ÷ 加油量之和", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (avg != null) {
+                Text("平均油耗  ${money2(avg)} L/100 km", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                InfoRow("累计行驶", "${money2(intervals.sumOf { it.second })} km")
+                InfoRow("累计补油", "${money2(intervals.sumOf { it.third })} L")
+            }
+            Text("每次加满后记录。首笔作为起点，百公里油耗 = 后续补油总量 × 100 ÷ 总行驶里程。", style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
             if (intervals.isEmpty()) Text("至少添加两次记录后才能计算", color = MaterialTheme.colorScheme.onSurfaceVariant)
             intervals.take(20).forEach { (date, dist, fuel) ->
@@ -203,10 +223,15 @@ fun FuelConsumptionTool() {
             }
             if (records.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
-                TextButton(onClick = {
-                    records = mutableListOf()
-                    saveFuelRecords(store, records)
-                }) { Text("清空记录") }
+                val last = records.first()
+                Text("最近一次  ${last.getDouble("odometer")} km · ${last.getDouble("liters")} L")
+                Row {
+                    TextButton(onClick = {
+                        records = records.drop(1).toMutableList()
+                        saveFuelRecords(store, records)
+                    }) { Text("撤销最近一笔") }
+                    TextButton(onClick = { confirming = true }) { Text("清空记录") }
+                }
             }
         }
     }
@@ -239,24 +264,13 @@ fun AaSplitTool() {
     fun calc() {
         error = ""
         result = emptyList()
-        val total = amount.trim().toBigDecimalOrNull() ?: run { error = "请输入有效金额"; return }
-        val n = people.trim().toIntOrNull() ?: run { error = "请输入有效人数"; return }
-        val tipPct = tip.trim().toBigDecimalOrNull() ?: BigDecimal.ZERO
-        if (total <= BigDecimal.ZERO || n <= 0 || tipPct < BigDecimal.ZERO) { error = "数值必须大于等于 0"; return }
-        val totalFen = total.multiply(BigDecimal(100)).add(
-            total.multiply(tipPct).divide(BigDecimal(100)).multiply(BigDecimal(100))
-        ).setScale(0, RoundingMode.HALF_UP).longValueExact()
-        val base = totalFen / n
-        val remainder = (totalFen % n).toInt()
-        val lines = mutableListOf<String>()
-        for (i in 1..n) {
-            val fen = base + if (i <= remainder) 1 else 0
-            lines.add("第 ${i} 人：${BigDecimal(fen).divide(BigDecimal(100)).toPlainString()} 元")
+        try {
+            val shares = splitBill(amount, people.trim().toIntOrNull() ?: 0, tip)
+            result = listOf("合计 ${BigDecimal.valueOf(shares.sum(), 2)} 元（含小费）") +
+                shares.mapIndexed { i, fen -> "第 ${i + 1} 人   ${BigDecimal.valueOf(fen, 2)} 元" }
+        } catch (e: IllegalArgumentException) {
+            error = e.message ?: "输入不正确"
         }
-        result = listOf(
-            "总金额：${money2(totalFen / 100.0)} 元（含 ${tip.trim()}% 小费）",
-            "平均约：${money2(totalFen / 100.0 / n)} 元/人"
-        ) + lines
     }
 
     Column(
@@ -275,8 +289,27 @@ fun AaSplitTool() {
         ErrorText(error)
         if (result.isNotEmpty()) {
             SectionCard(title = "结果（精确到分，差额由前几人多付 1 分）") {
-                result.forEach { InfoRow("", it) }
+                Row {
+                    CopyButton(result.joinToString("\n"))
+                    ShareButton(result.joinToString("\n"), "AA 账单")
+                }
+                result.forEach { Text(it, Modifier.padding(vertical = 3.dp)) }
             }
         }
     }
+}
+
+internal fun fuelPer100(km: Double, liters: Double): Double? =
+    if (km > 0 && liters > 0) (100 * liters / km).takeIf { it.isFinite() } else null
+
+internal fun splitBill(amount: String, people: Int, tip: String): List<Long> {
+    val decimal = Regex("""(?:\d{1,12}(?:\.\d{0,2})?|\.\d{1,2})""")
+    require(people in 1..500) { "人数应在 1 至 500 之间" }
+    val rate = tip.trim().ifEmpty { "0" }
+    require(decimal.matches(amount.trim()) && decimal.matches(rate)) { "金额和小费比例最多保留两位小数，整数部分最多 12 位" }
+    val total = amount.trim().toBigDecimal()
+    val pct = rate.toBigDecimal()
+    require(total.signum() > 0 && pct <= BigDecimal(100)) { "金额应大于 0，小费范围为 0%～100%" }
+    val cents = (total * (BigDecimal(100) + pct)).setScale(0, RoundingMode.HALF_UP).longValueExact()
+    return List(people) { cents / people + if (it < cents % people) 1 else 0 }
 }

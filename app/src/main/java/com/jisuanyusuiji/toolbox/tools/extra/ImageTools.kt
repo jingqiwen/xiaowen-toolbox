@@ -167,6 +167,7 @@ fun ImageResizeTool() {
         val h = heightText.toIntOrNull() ?: run { error = "高度必须是整数"; return }
         if (w <= 0 || h <= 0 || w > 12000 || h > 12000) { error = "尺寸需在 1~12000 之间"; return }
         error = ""
+        if (w.toLong() * h > 16_000_000) { error = "目标图片超过 1600 万像素，请减小尺寸"; return }
         val scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
         resultBitmap = scaled
         val mime = if (format == "png") "image/png" else "image/jpeg"
@@ -182,7 +183,7 @@ fun ImageResizeTool() {
             PickImageButton(uri) { uri = it }
             bitmap?.let {
                 Spacer(Modifier.height(8.dp))
-                Text("原尺寸：${it.width} × ${it.height}", style = MaterialTheme.typography.bodySmall)
+                Text("工作尺寸：${it.width} × ${it.height}", style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(8.dp))
             LabeledField(widthText, { widthText = it }, "目标宽度（px）")
@@ -328,7 +329,7 @@ fun ImageCompressTool() {
             PickImageButton(uri) { uri = it }
             bitmap?.let {
                 Spacer(Modifier.height(8.dp))
-                Text("原尺寸：${it.width} × ${it.height}", style = MaterialTheme.typography.bodySmall)
+                Text("工作尺寸：${it.width} × ${it.height}", style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(10.dp))
             Text("压缩质量：${quality.toInt()}%")
@@ -510,12 +511,14 @@ fun ImageStitchTool() {
     fun run() {
         if (uris.size < 2) { error = "请至少选择 2 张图片"; return }
         error = ""
-        val bitmaps = uris.mapNotNull { decodeImage(context, it, 2048) }
-        if (bitmaps.size < 2) { error = "部分图片无法读取"; return }
+        val limit = kotlin.math.sqrt(12_000_000.0 / uris.size).toInt().coerceAtMost(2048)
+        val bitmaps = uris.mapNotNull { decodeImage(context, it, limit) }
+        if (bitmaps.size != uris.size) { error = "部分图片无法读取"; return }
         val width = if (vertical) bitmaps.maxOf { it.width } else bitmaps.sumOf { it.width }
         val height = if (vertical) bitmaps.sumOf { it.height } else bitmaps.maxOf { it.height }
         val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(out)
+        canvas.drawColor(android.graphics.Color.WHITE)
         var pos = 0
         bitmaps.forEach { bmp ->
             if (vertical) { canvas.drawBitmap(bmp, 0f, pos.toFloat(), null); pos += bmp.height }

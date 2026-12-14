@@ -25,6 +25,8 @@ fun decodeImage(context: Context, uri: Uri, maxSize: Int = 4096): Bitmap? = try 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         bmp = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val (w, h) = imageTarget(info.size.width, info.size.height, maxSize)
+            decoder.setTargetSize(w, h)
             decoder.isMutableRequired = false
             // 关键：默认可能返回 HARDWARE 位图，软件画布（PDF 等）无法绘制，会报
             // "Software rendering doesn't support hardware bitmaps"
@@ -32,8 +34,14 @@ fun decodeImage(context: Context, uri: Uri, maxSize: Int = 4096): Bitmap? = try 
             decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
         }
     } else {
-        val stream: InputStream = context.contentResolver.openInputStream(uri) ?: return null
-        stream.use { bmp = BitmapFactory.decodeStream(it) }
+        val meta = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, meta) }
+        val (w, h) = imageTarget(meta.outWidth, meta.outHeight, maxSize)
+        val opts = BitmapFactory.Options()
+        while (meta.outWidth / opts.inSampleSize > w || meta.outHeight / opts.inSampleSize > h) {
+            opts.inSampleSize *= 2
+        }
+        context.contentResolver.openInputStream(uri)?.use { bmp = BitmapFactory.decodeStream(it, null, opts) }
         var orientation = ExifInterface.ORIENTATION_NORMAL
         try {
             context.contentResolver.openInputStream(uri)?.use { ins ->
@@ -46,6 +54,10 @@ fun decodeImage(context: Context, uri: Uri, maxSize: Int = 4096): Bitmap? = try 
         }
         val matrix = Matrix()
         when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(-90f); matrix.postScale(-1f, 1f) }
             ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
             ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
             ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
@@ -84,6 +96,7 @@ fun saveMedia(context: Context, bytes: ByteArray, mimeType: String, displayName:
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
             put(MediaStore.MediaColumns.RELATIVE_PATH, "$subDir/Toolbox")
         }
         val collection = when {
@@ -96,8 +109,16 @@ fun saveMedia(context: Context, bytes: ByteArray, mimeType: String, displayName:
         return if (uri == null) {
             SavedMedia("保存失败：无法创建媒体文件", null, null, mimeType)
         } else {
-            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-            SavedMedia("已保存到 $subDir/Toolbox", uri, null, mimeType)
+            val resolver = context.contentResolver
+            try {
+                checkNotNull(resolver.openOutputStream(uri)) { "无法打开输出文件" }.use { it.write(bytes) }
+                val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                check(resolver.update(uri, ready, null, null) > 0) { "无法完成保存" }
+                SavedMedia("已保存到 $subDir/Toolbox", uri, null, mimeType)
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                SavedMedia("保存失败：${e.message}", null, null, mimeType)
+            }
         }
     } else {
         val dir = context.getExternalFilesDir(subDir)
@@ -197,39 +218,13 @@ fun saveBitmapToGallery(
 ): String = saveBitmapMedia(context, bitmap, mimeType, format, quality, displayName).message
 
 /** 保存字节（如 PDF、PPTX）到系统文件目录或应用目录。 */
-fun saveBytesToGallery(context: Context, bytes: ByteArray, mimeType: String, displayName: String): String {
-    val isAudio = mimeType.startsWith("audio/")
-    val isVideo = mimeType.startsWith("video/")
-    val isImage = mimeType.startsWith("image/")
-    val subDir = when {
-        isAudio -> Environment.DIRECTORY_MUSIC
-        isVideo -> Environment.DIRECTORY_MOVIES
-        isImage -> Environment.DIRECTORY_PICTURES
-        else -> Environment.DIRECTORY_DOCUMENTS
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$subDir/Toolbox")
-        }
-        val collection = when {
-            isAudio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            isVideo -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            isImage -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            else -> MediaStore.Files.getContentUri("external")
-        }
-        val uri = context.contentResolver.insert(collection, values)
-            ?: return "保存失败：无法创建媒体文件"
-        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-            ?: return "保存失败：无法写入"
-        return "已保存到 $subDir/Toolbox"
-    } else {
-        val dir = context.getExternalFilesDir(subDir)
-        val file = File(dir, displayName)
-        file.outputStream().use { it.write(bytes) }
-        return "已保存：${file.absolutePath}"
-    }
+fun saveBytesToGallery(context: Context, bytes: ByteArray, mimeType: String, displayName: String): String =
+    saveMedia(context, bytes, mimeType, displayName).message
+
+internal fun imageTarget(width: Int, height: Int, limit: Int): Pair<Int, Int> {
+    require(width > 0 && height > 0 && limit > 0)
+    val scale = minOf(1.0, limit.toDouble() / max(width, height), kotlin.math.sqrt(16_000_000.0 / width / height))
+    return max(1, (width * scale).toInt()) to max(1, (height * scale).toInt())
 }
 
 /** 分享文件（FileProvider）。 */

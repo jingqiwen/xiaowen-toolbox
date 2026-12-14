@@ -24,6 +24,7 @@ object ComplexCalc {
     data class Result(val value: Complex? = null, val error: String? = null)
 
     fun evaluate(input: String): Result {
+        if (input.length > 256) return Result(error = "复数表达式过长")
         if (input.isBlank()) return Result(error = "请输入复数表达式，如 (1+2i)*(3-4i)")
         return try {
             val normalized = input.replace(" ", "")
@@ -38,12 +39,7 @@ object ComplexCalc {
     }
 
     fun formatComplex(re: Double, im: Double): String {
-        fun f(x: Double): String {
-            val v = if (absSmall(x)) 0.0 else x
-            val s = if (v == v.toLong().toDouble()) v.toLong().toString()
-            else String.format("%.4f", v).trimEnd('0').trimEnd('.')
-            return s
-        }
+        fun f(x: Double): String = if (x.isFinite()) prettyNumber(x) else "无定义"
         return when {
             absSmall(re) && absSmall(im) -> "0"
             absSmall(re) -> "${f(im)}i"
@@ -53,7 +49,7 @@ object ComplexCalc {
         }
     }
 
-    private fun absSmall(x: Double) = kotlin.math.abs(x) < 1e-10
+    private fun absSmall(x: Double) = x == 0.0
 
     private class Parser(private val s: String) {
         private var pos = 0

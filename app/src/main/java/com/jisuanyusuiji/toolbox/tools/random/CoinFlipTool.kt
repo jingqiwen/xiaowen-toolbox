@@ -75,6 +75,16 @@ private fun CoinView(
     spinScale: Float,
     modifier: Modifier = Modifier
 ) {
+    if (!front && style.backPattern != "Liberty") {
+        val icon = when (style.backPattern) {
+            "菊花" -> com.jisuanyusuiji.toolbox.R.drawable.art_flower
+            "荷花" -> com.jisuanyusuiji.toolbox.R.drawable.art_lotus
+            "兰花" -> com.jisuanyusuiji.toolbox.R.drawable.art_orchid
+            else -> com.jisuanyusuiji.toolbox.R.drawable.art_oak
+        }
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(icon), "反面示意图", modifier)
+        return
+    }
     Canvas(modifier) {
         val cx = size.width / 2f
         val cy = size.height / 2f
@@ -138,8 +148,8 @@ fun CoinFlipTool() {
     var heads by remember(styleIndex) { mutableStateOf(store.getString("heads_$styleIndex")?.toIntOrNull() ?: 0) }
     var tails by remember(styleIndex) { mutableStateOf(store.getString("tails_$styleIndex")?.toIntOrNull() ?: 0) }
     var countText by remember { mutableStateOf("1") }
-    var angle by remember { mutableStateOf(0f) }
-    var lastResults by remember { mutableStateOf<List<Boolean>>(emptyList()) }
+    var angle by remember(styleIndex) { mutableStateOf(0f) }
+    var lastResults by remember(styleIndex) { mutableStateOf<List<Boolean>>(emptyList()) }
     var error by remember { mutableStateOf("") }
 
     val animatedAngle by animateFloatAsState(
@@ -166,7 +176,8 @@ fun CoinFlipTool() {
         tails += results.size - newHeads
         lastResults = results
         saveStats()
-        angle += 360f * 2f + if (n % 2 == 1) 180f else 0f
+        val desired = if (results.last()) 0f else 180f
+        angle += 720f + (desired - angle % 360f + 360f) % 360f
     }
 
     fun reset() {
@@ -189,7 +200,7 @@ fun CoinFlipTool() {
 
         Box(
             modifier = Modifier
-                .size(190.dp)
+                .align(Alignment.CenterHorizontally).size(176.dp)
                 .graphicsLayer { scaleX = spinScale },
             contentAlignment = Alignment.Center
         ) {
@@ -197,7 +208,7 @@ fun CoinFlipTool() {
         }
 
         Text(
-            if (front) "正面（面值面）" else "反面（图案面）",
+            if (front) "最近一次 · 正面" else "最近一次 · 反面（示意）",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
@@ -207,7 +218,7 @@ fun CoinFlipTool() {
             val t = results.size - h
             SectionCard(title = "本次结果") {
                 Text(
-                    if (h >= t) "本次判定：正面" else "本次判定：反面",
+                    if (h == t) "正反面次数相同" else if (h > t) "正面较多" else "反面较多",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary

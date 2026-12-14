@@ -47,10 +47,7 @@ import java.math.RoundingMode
 internal fun fmtNum(v: Double): String {
     if (v.isNaN()) return "NaN"
     if (v.isInfinite()) return if (v > 0) "∞" else "-∞"
-    if (v == 0.0) return "0"
-    val a = abs(v)
-    if (a < 0.01 || a >= 1e9) return "%.4e".format(v)
-    return BigDecimal(v).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    return prettyNumber(v)
 }
 
 private data class UnitGroup(val name: String, val units: List<Pair<String, Double>>)
@@ -67,10 +64,11 @@ private val UNIT_GROUPS = listOf(
 )
 
 @Composable
-fun CasioProTool() {
-    var mode by remember { mutableStateOf("统计") }
+fun CasioProTool(initialMode: String = "统计") {
+    var mode by remember { mutableStateOf(initialMode) }
     var text by remember { mutableStateOf("1,2,3,4,5,6,7,8,9,10") }
     var text2 by remember { mutableStateOf("1,2\n2,4\n3,6\n4,8\n5,10") }
+    var secondExpr by remember { mutableStateOf("") }
     var expr by remember { mutableStateOf("x^2") }
     var p1 by remember { mutableStateOf("1") }
     var p2 by remember { mutableStateOf("10") }
@@ -115,6 +113,7 @@ fun CasioProTool() {
         val mx = x.sum() / n; val my = y.sum() / n
         val sxx = x.sumOf { (it - mx) * (it - mx) }
         val sxy = x.indices.sumOf { (x[it] - mx) * (y[it] - my) }
+        require(sxx > 0) { "自变量不能完全相同" }
         val b = sxy / sxx
         val a = my - b * mx
         val ssTot = y.sumOf { (it - my) * (it - my) }
@@ -124,13 +123,25 @@ fun CasioProTool() {
     }
 
     fun calcRegression(regMode: String) {
-        val pairs = text2.lines().mapNotNull { line ->
-            val parts = Regex("-?\\d+(\\.\\d+)?").findAll(line).map { it.value.toDouble() }.toList()
-            if (parts.size >= 2) parts[0] to parts[1] else null
+        val pairs = text2.lines().filter { it.isNotBlank() }.mapIndexed { i, line ->
+            val values = line.trim().split(Regex("""[\s,，;；]+""")).map { it.toDoubleOrNull() }
+            require(values.size == 2 && values.all { it != null && it.isFinite() }) { "第 ${i+1} 行需要两个有效数字" }
+            values[0]!! to values[1]!!
         }
-        if (pairs.size < 3) throw IllegalArgumentException("至少输入 3 组 x,y 数据")
+        require(pairs.size >= (if (regMode.startsWith("二次")) 3 else 2)) { "数据不足，二次回归至少需要 3 组，其他回归至少 2 组" }
         val x = pairs.map { it.first }; val y = pairs.map { it.second }
+        if (regMode.startsWith("幂") || regMode.startsWith("对数")) require(x.all { it > 0 }) { "x 必须为正" }
+        if (regMode.startsWith("幂") || regMode.startsWith("指数")) require(y.all { it > 0 }) { "y 必须为正" }
         when (regMode) {
+            "反比 y=a+b/x" -> {
+                require(x.none { it == 0.0 }) { "反比模型的 x 不能为 0" }
+                val f = linfit(x.map { 1 / it }, y)
+                result = listOf("a" to fmtNum(f[0]), "b" to fmtNum(f[1]), "R²" to fmtNum(f[2]))
+            }
+            "指数 y=a·b^x" -> {
+                val f = linfit(x, y.map { ln(it) })
+                result = listOf("a" to fmtNum(exp(f[0])), "b" to fmtNum(exp(f[1])), "对数空间 R²" to fmtNum(f[2]))
+            }
             "线性 y=a+bx" -> {
                 val f = linfit(x, y)
                 result = listOf("a（截距）" to fmtNum(f[0]), "b（斜率）" to fmtNum(f[1]), "R²" to fmtNum(f[2]))
@@ -147,6 +158,7 @@ fun CasioProTool() {
                 for (i in 0..2) {
                     var pivot = i
                     for (j in i + 1..2) if (abs(m[j][i]) > abs(m[pivot][i])) pivot = j
+                    require(abs(m[pivot][i]) > 1e-14) { "数据不足以确定二次曲线" }
                     val t = m[i]; m[i] = m[pivot]; m[pivot] = t
                     for (j in i + 1..2) {
                         val f = m[j][i] / m[i][i]
@@ -183,19 +195,18 @@ fun CasioProTool() {
         val start = p1.toDoubleOrNull() ?: throw IllegalArgumentException("起始 x 无效")
         val end = p2.toDoubleOrNull() ?: throw IllegalArgumentException("结束 x 无效")
         val step = p3.toDoubleOrNull() ?: throw IllegalArgumentException("步长无效")
-        if (step == 0.0) throw IllegalArgumentException("步长不能为 0")
-        val rows = mutableListOf<Pair<String, String>>()
-        var x = start
-        var count = 0
-        while ((step > 0 && x <= end + 1e-12) || (step < 0 && x >= end - 1e-12)) {
-            val y = try {
-                GraphParser(expr) { name -> if (name == "x") x else null }.parse()
-            } catch (_: Exception) { Double.NaN }
-            rows.add(fmtNum(x) to fmtNum(y))
-            x += step
-            if (++count > 500) break
+        val count = (end - start) / step
+        require(step.isFinite() && count in 0.0..499.00000001) { "检查步长方向和范围，最多 500 行" }
+        val both = secondExpr.isNotBlank()
+        result = (0..kotlin.math.floor(count + 1e-10).toInt()).map { i ->
+            val x = start + i * step
+            fun eval(s: String) = runCatching {
+                val y = GraphParser(s) { if (it == "x") x else null }.parse()
+                if (y.isFinite()) fmtNum(y) else "无定义"
+            }.getOrDefault("无定义")
+            fmtNum(x) to (eval(expr) + if (both) "   |   " + eval(secondExpr) else "")
         }
-        result = rows.take(80)
+        require(result.any { !it.second.startsWith("无定义") }) { "请检查 f(x) 及其定义域" }
     }
 
     fun calcVector(op: String) {
@@ -205,6 +216,11 @@ fun CasioProTool() {
         if (op != "模长 |A|" && op != "单位向量 A/|A|" && b.size < 2) {
             throw IllegalArgumentException("向量 B 至少需要 2 个分量（示例：4,5,6）")
         }
+        require(a.size <= 3 && a.all { it.isFinite() }) { "向量 A 仅支持二维或三维" }
+        if (op !in listOf("模长 |A|", "单位向量 A/|A|")) {
+            require(a.size == b.size && b.all { it.isFinite() }) { "两个向量的维数必须相同" }
+        }
+        if (op == "夹角" || op == "单位向量 A/|A|") require(a.any { it != 0.0 } && (op != "夹角" || b.any { it != 0.0 })) { "零向量没有方向" }
         fun dot(u: List<Double>, v: List<Double>) = u.indices.sumOf { u[it] * v.getOrElse(it) { 0.0 } }
         fun norm(u: List<Double>) = sqrt(u.sumOf { it * it })
         fun vecText(u: List<Double>) = "(" + u.joinToString(", ") { fmtNum(it) } + ")"
@@ -231,7 +247,7 @@ fun CasioProTool() {
                 add("A + B" to vecText(add()))
                 add("A − B" to vecText(sub()))
                 add("A·B（点积）" to fmtNum(dot(a, b)))
-                add("A 的单位向量" to vecText(a.map { it / norm(a) }))
+                add("A 的单位向量" to if (norm(a) == 0.0) "无定义" else vecText(a.map { it / norm(a) }))
                 add("A、B 夹角" to angleText())
                 crossOrNull()?.let { add("A×B（叉积）" to vecText(it)) }
             }
@@ -335,6 +351,7 @@ fun CasioProTool() {
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = {
                     error = ""
+                    result = emptyList()
                     try { calcStats() } catch (e: Exception) { error = e.message ?: "错误" }
                 }, modifier = Modifier.fillMaxWidth()) { Text("计算统计量") }
             }
@@ -344,12 +361,14 @@ fun CasioProTool() {
                 regTypes.forEach { type ->
                     Button(onClick = {
                         error = ""
+                        result = emptyList()
                         try { calcRegression(type) } catch (e: Exception) { error = e.message ?: "错误" }
                     }, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) { Text(type) }
                 }
             }
             "函数表格" -> SectionCard(title = "函数表格 f(x)") {
                 LabeledField(expr, { expr = it }, "f(x) 表达式")
+                LabeledField(secondExpr, { secondExpr = it }, "g(x) 表达式（可选）")
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LabeledField(p1, { p1 = it }, "起始 x", keyboardType = KeyboardType.Decimal, modifier = Modifier.weight(1f))
@@ -359,6 +378,7 @@ fun CasioProTool() {
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = {
                     error = ""
+                    result = emptyList()
                     try { calcTable() } catch (e: Exception) { error = e.message ?: "错误" }
                 }, modifier = Modifier.fillMaxWidth()) { Text("生成表格") }
             }
@@ -398,6 +418,7 @@ fun CasioProTool() {
                 listOf("全部结果", "A + B", "A − B", "点积 A·B", "模长 |A|", "单位向量 A/|A|", "叉积 A×B", "夹角").forEach { op ->
                     Button(onClick = {
                         error = ""
+                        result = emptyList()
                         try { calcVector(op) } catch (e: Exception) { error = e.message ?: "错误" }
                     }, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) { Text(op) }
                 }
@@ -426,13 +447,14 @@ fun CasioProTool() {
         ErrorText(error)
         if (result.isNotEmpty() && mode != "单位换算") {
             SectionCard(title = "结果") {
+                com.jisuanyusuiji.toolbox.ui.components.CopyButton(result.joinToString("\n") { "${it.first}\t${it.second}" })
                 result.forEach { (k, v) -> InfoRow(if (k.isBlank()) "" else "$k：", v) }
             }
         }
     }
 }
 
-private val regTypes = listOf("线性 y=a+bx", "二次 y=a+bx+cx²", "指数 y=a·e^(bx)", "对数 y=a+b·ln(x)", "幂函数 y=a·x^b")
+private val regTypes = listOf("线性 y=a+bx", "二次 y=a+bx+cx²", "指数 y=a·e^(bx)", "对数 y=a+b·ln(x)", "幂函数 y=a·x^b", "反比 y=a+b/x", "指数 y=a·b^x")
 
 @Composable
 private fun SpreadsheetSection() {
@@ -456,8 +478,9 @@ private fun SpreadsheetSection() {
                 val rangeRegex = Regex("(SUM|AVERAGE|MIN|MAX|COUNT)\\(\\$?([A-E])\\$?(\\d+):\\$?([A-E])\\$?(\\d+)\\)", RegexOption.IGNORE_CASE)
                 expr = rangeRegex.replace(expr) { m ->
                     val fn = m.groupValues[1].uppercase()
-                    val c1 = cols.indexOf(m.groupValues[2]); val r1 = m.groupValues[3].toInt() - 1
-                    val c2 = cols.indexOf(m.groupValues[4]); val r2 = m.groupValues[5].toInt() - 1
+                    val c1 = cols.indexOf(m.groupValues[2].uppercase()); val r1 = m.groupValues[3].toInt() - 1
+                    val c2 = cols.indexOf(m.groupValues[4].uppercase()); val r2 = m.groupValues[5].toInt() - 1
+                    require(r1 in 0 until rows && r2 in 0 until rows) { "引用超出第 1 至 45 行" }
                     val values = mutableListOf<Double>()
                     for (c in minOf(c1, c2)..maxOf(c1, c2)) {
                         for (r in minOf(r1, r2)..maxOf(r1, r2)) {
@@ -474,6 +497,7 @@ private fun SpreadsheetSection() {
                     res.toString()
                 }
                 expr = Regex("\\$?([A-E])\\$?(\\d+)").replace(expr) { m ->
+                    require(m.groupValues[2].toInt() in 1..rows) { "引用超出第 1 至 45 行" }
                     val target = "${m.groupValues[1]}${m.groupValues[2]}"
                     (evalCell(target, cache, visiting) ?: 0.0).toString()
                 }

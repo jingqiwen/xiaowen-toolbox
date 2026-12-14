@@ -329,7 +329,10 @@ private fun DieView(die: Die, onRemove: () -> Unit) {
                     rotationX = wobble.value * 0.7f
                     cameraDistance = 16f * density
                 }
-                .background(color, RoundedCornerShape(14.dp)),
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+                    androidx.compose.ui.graphics.lerp(color, Color.White, .28f),
+                    color, androidx.compose.ui.graphics.lerp(color, Color.Black, .24f)
+                )), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (die.faces <= 6) {

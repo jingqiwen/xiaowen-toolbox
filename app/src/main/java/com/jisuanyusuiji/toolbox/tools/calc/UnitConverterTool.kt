@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.jisuanyusuiji.toolbox.ui.components.ChoiceChips
 import com.jisuanyusuiji.toolbox.ui.components.CopyButton
 import com.jisuanyusuiji.toolbox.ui.components.ErrorText
 import com.jisuanyusuiji.toolbox.ui.components.LabeledField
@@ -30,14 +29,14 @@ import com.jisuanyusuiji.toolbox.ui.components.SelectorField
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-private data class UnitDef(val name: String, val factor: Double)
+internal data class UnitDef(val name: String, val factor: Double)
 
-private data class UnitCategory(val name: String, val units: List<UnitDef>, val temp: Boolean = false)
+internal data class UnitCategory(val name: String, val units: List<UnitDef>, val temp: Boolean = false)
 
-private val UNIT_CATEGORIES = listOf(
+internal val UNIT_CATEGORIES = listOf(
     UnitCategory("长度", listOf(
-        UnitDef("毫米 mm", 0.001), UnitDef("厘米 cm", 0.01), UnitDef("分米 dm", 0.1),
-        UnitDef("米 m", 1.0), UnitDef("千米 km", 1000.0), UnitDef("英寸 in", 0.0254),
+        UnitDef("米 m", 1.0), UnitDef("厘米 cm", 0.01), UnitDef("毫米 mm", 0.001),
+        UnitDef("微米 μm", 1e-6), UnitDef("纳米 nm", 1e-9), UnitDef("分米 dm", 0.1), UnitDef("千米 km", 1000.0), UnitDef("英寸 in", 0.0254),
         UnitDef("英尺 ft", 0.3048), UnitDef("码 yd", 0.9144), UnitDef("英里 mi", 1609.344),
         UnitDef("海里 nmi", 1852.0), UnitDef("里", 500.0), UnitDef("丈", 10.0 / 3.0),
         UnitDef("尺", 1.0 / 3.0), UnitDef("寸", 1.0 / 30.0)
@@ -45,20 +44,20 @@ private val UNIT_CATEGORIES = listOf(
     UnitCategory("重量", listOf(
         UnitDef("毫克 mg", 0.000001), UnitDef("克 g", 0.001), UnitDef("千克 kg", 1.0),
         UnitDef("吨 t", 1000.0), UnitDef("斤", 0.5), UnitDef("两", 0.05),
-        UnitDef("盎司 oz", 0.0283495), UnitDef("磅 lb", 0.453592)
+        UnitDef("盎司 oz", 0.028349523125), UnitDef("磅 lb", 0.45359237)
     )),
     UnitCategory("面积", listOf(
         UnitDef("平方厘米 cm²", 0.0001), UnitDef("平方米 m²", 1.0), UnitDef("公顷 ha", 10000.0),
         UnitDef("平方千米 km²", 1000000.0), UnitDef("亩", 2000.0 / 3.0),
-        UnitDef("平方英尺 ft²", 0.092903), UnitDef("平方英寸 in²", 0.00064516), UnitDef("英亩 acre", 4046.8564)
+        UnitDef("平方英尺 ft²", 0.09290304), UnitDef("平方英寸 in²", 0.00064516), UnitDef("英亩 acre", 4046.8564224)
     )),
     UnitCategory("体积", listOf(
         UnitDef("毫升 mL", 0.001), UnitDef("立方厘米 cm³", 0.001), UnitDef("升 L", 1.0),
-        UnitDef("立方米 m³", 1000.0), UnitDef("美制加仑 gal", 3.78541), UnitDef("英制加仑 gal", 4.54609)
+        UnitDef("立方米 m³", 1000.0), UnitDef("美制加仑 gal", 3.785411784), UnitDef("英制加仑 impgal", 4.54609)
     )),
     UnitCategory("速度", listOf(
         UnitDef("米/秒 m/s", 1.0), UnitDef("千米/时 km/h", 1.0 / 3.6), UnitDef("英里/时 mph", 0.44704),
-        UnitDef("节 kn", 0.514444), UnitDef("英尺/秒 ft/s", 0.3048)
+        UnitDef("节 kn", 1852.0 / 3600), UnitDef("英尺/秒 ft/s", 0.3048)
     )),
     UnitCategory("压力", listOf(
         UnitDef("帕 Pa", 1.0), UnitDef("千帕 kPa", 1000.0), UnitDef("兆帕 MPa", 1000000.0),
@@ -76,7 +75,46 @@ private val UNIT_CATEGORIES = listOf(
     )),
     UnitCategory("温度", listOf(
         UnitDef("摄氏度 °C", 1.0), UnitDef("华氏度 °F", 1.0), UnitDef("开尔文 K", 1.0)
-    ), temp = true)
+    ), temp = true),
+    UnitCategory("时间", listOf(
+        UnitDef("小时 h", 3600.0),
+        UnitDef("分钟 min", 60.0),
+        UnitDef("秒 s", 1.0),
+        UnitDef("毫秒 ms", 0.001),
+        UnitDef("天 d", 86400.0),
+        UnitDef("周 wk", 604800.0)
+    )),
+    UnitCategory("存储", listOf(
+        UnitDef("字节 B", 1.0),
+        UnitDef("比特 bit", 0.125),
+        UnitDef("千字节 kB", 1e3),
+        UnitDef("兆字节 MB", 1e6),
+        UnitDef("吉字节 GB", 1e9),
+        UnitDef("太字节 TB", 1e12),
+        UnitDef("二进制千字节 KiB", 1024.0),
+        UnitDef("二进制兆字节 MiB", 1048576.0),
+        UnitDef("二进制吉字节 GiB", 1073741824.0),
+        UnitDef("二进制太字节 TiB", 1099511627776.0)
+    )),
+    UnitCategory("角度", listOf(
+        UnitDef("度 °", 1.0),
+        UnitDef("弧度 rad", 180 / Math.PI),
+        UnitDef("圈 turn", 360.0),
+        UnitDef("角分", 1.0 / 60),
+        UnitDef("角秒", 1.0 / 3600)
+    )),
+    UnitCategory("频率", listOf(
+        UnitDef("赫兹 Hz", 1.0),
+        UnitDef("千赫 kHz", 1e3),
+        UnitDef("兆赫 MHz", 1e6),
+        UnitDef("吉赫 GHz", 1e9)
+    )),
+    UnitCategory("力", listOf(
+        UnitDef("牛顿 N", 1.0),
+        UnitDef("千牛 kN", 1e3),
+        UnitDef("千克力 kgf", 9.80665),
+        UnitDef("磅力 lbf", 4.4482216152605)
+    ))
 )
 
 private fun toBase(category: UnitCategory, unit: UnitDef, value: Double): Double = when {
@@ -91,35 +129,69 @@ private fun fromBase(category: UnitCategory, unit: UnitDef, base: Double): Doubl
     else -> base / unit.factor
 }
 
-private fun fmt(v: Double): String =
-    try {
-        BigDecimal(v).setScale(8, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-    } catch (_: Exception) {
-        v.toString()
+internal fun prettyNumber(value: Double): String {
+    if (value == 0.0) return "0"
+    val decimal = BigDecimal.valueOf(value).round(java.math.MathContext(14, RoundingMode.HALF_UP)).stripTrailingZeros()
+    return if (kotlin.math.abs(value) in 1e-8..1e14) decimal.toPlainString() else decimal.toString()
+}
+
+internal fun convertUnit(category: UnitCategory, from: UnitDef, to: UnitDef, n: Double): Double {
+    require(n.isFinite()) { "请输入有效数字" }
+    val base = toBase(category, from, n)
+    if (category.temp) {
+        val lower = when (from.name.last()) {
+            'F' -> -459.67
+            'K' -> 0.0
+            else -> -273.15
+        }
+        require(n >= lower) { "不能低于绝对零度（0 K）" }
     }
+    val result = if (from == to) n else fromBase(category, to, base)
+    require(result.isFinite()) { "数值超出范围" }
+    return if (category.temp && kotlin.math.abs(result) < 1e-12 && from != to) 0.0 else result
+}
+
+private val conversionQuery = Regex(
+    """^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(\S+?)\s*(?:转为|换成|转|等于|=|→|到|to)\s*(\S+)$""", RegexOption.IGNORE_CASE
+)
+
+internal fun quickConversion(text: String): String? {
+    val (value, left, right) = conversionQuery.matchEntire(text.trim())?.destructured ?: return null
+    fun matches(unit: UnitDef, raw: String): Boolean {
+        val key = when (raw.lowercase()) {
+            "公斤" -> "kg"
+            "公里" -> "km"
+            "摄氏", "℃", "c" -> "°C"
+            "华氏", "℉", "f" -> "°F"
+            "时" -> "h"
+            "分" -> "min"
+            "deg" -> "°"
+            "b" -> if (raw == "B") "B" else "bit"
+            "米每秒" -> "m/s"
+            "公里每小时" -> "km/h"
+            else -> raw.replace("2", "²").replace("3", "³")
+        }
+        return unit.name.split(" ").any { it.equals(key, ignoreCase = true) }
+    }
+    for (cat in UNIT_CATEGORIES) {
+        val from = cat.units.firstOrNull { matches(it, left) } ?: continue
+        val to = cat.units.firstOrNull { matches(it, right) } ?: continue
+        val n = value.toDoubleOrNull() ?: return null
+        return runCatching { prettyNumber(convertUnit(cat, from, to, n)) + " " + to.name.substringAfterLast(' ') }.getOrNull()
+    }
+    return null
+}
 
 @Composable
 fun UnitConverterTool() {
     var categoryIndex by remember { mutableStateOf(0) }
     val category = UNIT_CATEGORIES[categoryIndex]
     var fromUnit by remember(category.name) { mutableStateOf(category.units.first()) }
-    var toUnit by remember(category.name) { mutableStateOf(category.units.last()) }
+    var toUnit by remember(category.name) { mutableStateOf(category.units[1]) }
     var input by remember { mutableStateOf("1") }
-    var result by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
-
-    fun convert() {
-        val value = input.toDoubleOrNull()
-        if (value == null) {
-            error = "请输入有效数字"
-            result = ""
-            return
-        }
-        error = ""
-        val base = toBase(category, fromUnit, value)
-        // 结果直接给出“输入值（从单位）= 换算值（到单位）”，不再用分类的第一个单位做中转显示
-        result = "${fmt(value)} ${fromUnit.name} = ${fmt(fromBase(category, toUnit, base))} ${toUnit.name}"
-    }
+    val value = input.trim().replace('−', '-').toDoubleOrNull()
+    val conversion = runCatching { convertUnit(category, fromUnit, toUnit, requireNotNull(value) { "请输入有效数字" }) }
+    val result = conversion.getOrNull()
 
     Column(
         Modifier
@@ -128,21 +200,16 @@ fun UnitConverterTool() {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SectionCard(title = "选择类别") {
-            ChoiceChips(
-                options = UNIT_CATEGORIES.indices.toList(),
-                selected = categoryIndex,
-                onSelect = { categoryIndex = it },
-                label = { UNIT_CATEGORIES[it].name }
-            )
-        }
-
-        SectionCard(title = "换算") {
+        SectionCard {
+            SelectorField("换算类别", category.name, UNIT_CATEGORIES.map { it.name }, {
+                categoryIndex = UNIT_CATEGORIES.indexOfFirst { c -> c.name == it }
+            })
+            Spacer(Modifier.height(12.dp))
             LabeledField(
                 value = input,
                 onChange = { input = it },
-                label = "数值",
-                keyboardType = KeyboardType.Decimal
+                label = "数值（支持负数和科学计数法）",
+                keyboardType = KeyboardType.Text
             )
             Spacer(Modifier.height(10.dp))
             SelectorField(
@@ -159,16 +226,33 @@ fun UnitConverterTool() {
                 onSelect = { name -> toUnit = category.units.first { it.name == name } }
             )
             Spacer(Modifier.height(12.dp))
-            Button(onClick = { convert() }, modifier = Modifier.fillMaxWidth()) { Text("换算") }
+            Button(onClick = {
+                val old = fromUnit
+                fromUnit = toUnit
+                toUnit = old
+                if (result != null) input = prettyNumber(result)
+            }, modifier = Modifier.fillMaxWidth()) { Text("⇅  对调单位和数值") }
         }
-
-        ErrorText(error)
-
-        if (result.isNotBlank()) {
-            SectionCard(title = "结果") {
-                Text(result, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(10.dp))
-                CopyButton(result)
+        if (result == null) {
+            if (input.isNotBlank()) ErrorText(conversion.exceptionOrNull()?.message ?: "换算失败")
+        } else {
+            val number = prettyNumber(result)
+            SectionCard(title = "实时换算") {
+                Text("$number ${toUnit.name}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CopyButton(number, label = "复制数值")
+                    CopyButton("$input ${fromUnit.name} = $number ${toUnit.name}", label = "复制等式")
+                }
+            }
+            SectionCard("其他单位") {
+                category.units.filter { it != toUnit && it != fromUnit }.forEach { unit ->
+                    val v = runCatching { prettyNumber(convertUnit(category, fromUnit, unit, value!!)) }.getOrNull()
+                    if (v != null) androidx.compose.material3.TextButton(onClick = { toUnit = unit }, modifier = Modifier.fillMaxWidth()) {
+                        Text(unit.name, Modifier.weight(1f))
+                        Text(v)
+                    }
+                }
             }
         }
     }
